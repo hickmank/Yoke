@@ -105,7 +105,8 @@ cannot be used with `HarnessTrainer`.
 - Like 1-step, but the channel map comes from the batch (both copies are
   the same). The `channel_map` argument of the datastep is ignored.
 - Epoch function: **`train_DDP_loderunner_epoch`** with
-  `epoch_kwargs={"dataset": "cylex", ...}`.
+  `epoch_kwargs={"dataset": "cylex", ...}` (or `"flyerplate"`, which selects
+  the same datasteps).
 
 ### loderunner scheduled — `(img_seq, Dt)`
 
@@ -114,6 +115,10 @@ cannot be used with `HarnessTrainer`.
   datastep.
 - Epoch function: `yoke.utils.training.epoch.loderunner.train_scheduled_loderunner_epoch`
   (not DDP; not for `HarnessTrainer`).
+- Example dataset: `yoke.datasets.lsc_dataset.LSC_rho2rho_sequential_DataSet`.
+- Not a match: `yoke.datasets.load_npz_dataset.SequentialDataSet` returns
+  `(img_seq, Dt, channel_map)`, which no current datastep accepts. Pairing it
+  with scheduled sampling needs a datastep that unpacks and uses `channel_map`.
 
 ### loderunner 2-frame — `(input_frames, end_img, lead_times)`
 
@@ -180,7 +185,8 @@ from `DATASTEP_FN` in `src/yoke/utils/training/epoch/loderunner.py`, keyed by
 the `dataset` argument. Each entry has `train_ddp`, `eval_ddp`, and `eval`
 names (strings, resolved through the module's globals so tests can patch
 them; the functions must therefore be imported in that module and listed in
-its `__all__`). Current keys: `pli`, `pli_2frame`, `pli_2frame_lp`, `cylex`.
+its `__all__`). Current keys: `pli`, `pli_2frame`, `pli_2frame_lp`, `cylex`,
+and `flyerplate` (an alias that uses the `cylex` datasteps).
 An unknown key raises `ValueError("Unsupported dataset: ...")`.
 
 ## Matching a new dataset

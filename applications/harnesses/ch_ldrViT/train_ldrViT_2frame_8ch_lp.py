@@ -94,7 +94,15 @@ parser.add_argument(
     action="store_true",
     default=True,
     help="Maintain a Diffusers-style warmup EMA shadow of the model and save "
-    "the EMA weights as a companion production checkpoint.",
+    "the EMA weights as a companion production checkpoint. On by default; "
+    "kept so input files that pass it still parse.",
+)
+# --use_ema defaults to True, so EMA is switched off with a separate flag.
+parser.add_argument(
+    "--no_ema",
+    dest="use_ema",
+    action="store_false",
+    help="Disable the EMA shadow and its companion checkpoints.",
 )
 parser.add_argument(
     "--ema_update_after_step",

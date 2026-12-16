@@ -81,7 +81,7 @@ DATASTEP_FN = {
     "flyerplate": {
         "train_ddp": "train_DDP_loderunner_datastep_cylex",
         "eval_ddp": "eval_DDP_loderunner_datastep_cylex",
-        "eval": "eval_loderunner_datastep_cylex"
+        "eval": "eval_loderunner_datastep_cylex",
     },
 }
 
@@ -517,7 +517,14 @@ def train_DDP_loderunner_epoch(
                 )
             else:
                 truth, pred, train_losses = train_fn(
-                    traindata, model, optimizer, loss_fn, device, rank, world_size, grad_clip=grad_clip
+                    traindata,
+                    model,
+                    optimizer,
+                    loss_fn,
+                    device,
+                    rank,
+                    world_size,
+                    grad_clip=grad_clip,
                 )
 
             # Increment the learning-rate scheduler
@@ -558,7 +565,7 @@ def train_DDP_loderunner_epoch(
                     # Stop when number of training batches is reached
                     if valbatch_ID >= num_val_batches:
                         break
-                    
+
                     if eval_uses_channel_map:
                         end_img, pred_img, val_losses = eval_fn(
                             valdata,
@@ -578,7 +585,6 @@ def train_DDP_loderunner_epoch(
                             rank,
                             world_size,
                         )
-
 
                     # Save validation record (rank 0 only)
                     if rank == 0:
