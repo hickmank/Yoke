@@ -1,8 +1,8 @@
 # Plan: Config-Driven Harnesses
 
 Started 2026-12-16 on branch `config_driven_harness`. Status: **D1-D8 accepted
-2026-12-16 (all as recommended); implementation approved 2026-12-17. Phase 1
-done** (see §10 for progress and the small choices made while implementing). The
+2026-12-16 (all as recommended); implementation approved 2026-12-17. Phases 1
+and 2 done** (see §10 for progress and the small choices made while implementing). The
 pre-work fixes in §8 are done. Supersedes the rough idea in
 `dev_plans/config_driven_harness_idea.md` (written 2026-11-10). That file can be
 deleted once this plan is approved, but only together with repointing
@@ -748,3 +748,55 @@ Small choices made while implementing (none changes the design):
   rejected as reserved.
 - Directive values (`{series: [...]}`, `{const: NAME}`) are recognized but
   skipped by argument type checks; the registry expands them in Phase 2.
+
+### Phase 2 (done 2026-12-17)
+
+Files: new `src/yoke/config/{registry,catalog}.py`; `loader.py` gains
+`resolve()`; `validate.py` gains the registry checks and `json_schema()`; new
+`tests/config/{test_registry,test_compatibility,test_catalog}.py`. The Phase 1
+test fixture now uses real component names. Results: 144 new tests, full suite
+1173 passed with `-Werror`; `ruff check` and `ruff format --check` clean on
+`src` and `tests`.
+
+Registered in v1:
+
+- datasets: `TabularCSV_DataSet`, `CYL_2frame_canonical_DataSet`,
+  `LSC_2frame_canonical_DataSet`, `LSC_rho2rho_temporal_DataSet`, and
+  `LSC_rho2rho_temporal_2frame_DataSet` (the last two via a list-to-array
+  adapter for `hydro_fields`);
+- models: `LodeRunnerViT`, `SwiGLU_mlp`;
+- losses: `LpLoss`, `VectorLpLoss`, `MSELoss`;
+- epoch functions: `train_DDP_array_epoch`, `train_DDP_loderunner_epoch` (five
+  variants, one per `DATASTEP_FN` tag), `train_DDP_loderunner_multidataset_epoch`,
+  `train_lsc_reward_epoch`, and `train_lsc_policy_epoch`;
+- optimizer `AdamW`, and the three schedulers;
+- constants `CANONICAL_FIELDS`, `THERMO_KINDS`, `KINEMATIC_FIELDS`.
+
+Everything else public is in `UNREGISTERED` with a reason, and the completeness
+test covers datasets, losses, schedulers, and DDP-signature epoch functions.
+
+Small choices made while implementing:
+
+- **Epoch-function variants.** `train_DDP_loderunner_epoch` consumes a
+  different contract (and loss shape) per `epoch_args.dataset` tag, so an epoch
+  entry holds variants keyed by a *selector* argument. The `pli*` variants
+  require `epoch_args.channel_map`.
+- `catalog()` lives in its own small `catalog.py` (a read-only view of the
+  registry), not in `registry.py`.
+- `resolve()` (load step 4) is a separate call. `validate()` checks names and
+  args on the config as written (so errors point at what the user wrote), then
+  runs compatibility and constraints on a resolved copy (so they see defaults,
+  for example `num_input_frames` defaulting to 1).
+- Compatibility checks are skipped while any component name is unknown, to
+  avoid a cascade of follow-on errors.
+- Directives (`{const: ...}`, `{series: ...}`) stay in the resolved config, so
+  the recorded config reads as written; the build expands them (Phase 3).
+- Defaults YAML cannot hold (tensors, callables) are left out of the resolved
+  config; the component's own default applies. `AdamW` hides `foreach`,
+  `capturable`, `differentiable`, and `fused`; `MSELoss` hides its deprecated
+  `size_average`/`reduce`.
+- `torch.nn.MSELoss` defaults to `reduction: mean` (a scalar). Every registered
+  epoch function rejects that, and the error hint says `Use reduction: none.`
+- `--check-paths` (§3.4 item 6) moves to Phase 3, together with the
+  `yoke-config validate` command that exposes it.
+- The model-catalog completeness check stays in Phase 6 (item 26), as planned.

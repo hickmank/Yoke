@@ -261,19 +261,17 @@ def test_override_errors_are_collected() -> None:
 def test_like_copies_and_sets(valid_config: dict) -> None:
     """``like: train`` copies the train split and applies ``set`` paths."""
     data = load(valid_config).data["data"]
-    assert data["validation"] == {
-        "dataset": "TabularCSV_DataSet",
-        "args": {"csv": "val.csv"},
-    }
-    assert data["train"]["args"]["csv"] == "train.csv"
+    assert data["validation"]["dataset"] == "TabularCSV_DataSet"
+    assert data["validation"]["args"]["split"] == "holdout"
+    assert data["validation"]["args"]["csv_path"] == "table.csv"
+    assert "split" not in data["train"]["args"]
 
 
 def test_overrides_reach_like_splits(valid_config: dict) -> None:
     """Overrides apply before ``like``, so the copied split sees them."""
-    valid_config["data"]["train"]["args"]["root"] = "/old"
-    data = load(valid_config, ["data.train.args.root=/new"]).data["data"]
-    assert data["validation"]["args"]["root"] == "/new"
-    assert data["validation"]["args"]["csv"] == "val.csv"
+    data = load(valid_config, ["data.train.args.csv_path=/new.csv"]).data["data"]
+    assert data["validation"]["args"]["csv_path"] == "/new.csv"
+    assert data["validation"]["args"]["split"] == "holdout"
 
 
 def test_like_set_into_mixture() -> None:
@@ -302,8 +300,8 @@ def test_like_set_into_mixture() -> None:
         ),
         ({"like": "train", "set": [1]}, "data.validation.set", "type", "Example"),
         (
-            {"like": "train", "set": {"args.csv.x": 1}},
-            "data.validation.set.args.csv.x",
+            {"like": "train", "set": {"args.csv_path.x": 1}},
+            "data.validation.set.args.csv_path.x",
             "parse",
             "index",
         ),

@@ -132,19 +132,26 @@ def test_value_errors(
     """Type, range, and choice violations are reported with hints."""
     # Give the nullable blocks a body so the override has somewhere to land.
     valid_config["training"]["ema"] = {}
-    valid_config["training"]["scheduler"] = {"name": "S"}
+    valid_config["training"]["scheduler"] = {"name": "CosineWithWarmupScheduler"}
     # ``repr`` gives YAML that parses back to the same Python value.
     errors = validate(load(valid_config, [f"{dotted}={value!r}"]))
-    assert _pairs(errors)[-1] == (dotted, code)
-    assert hint in errors[-1].hint
+    # The array epoch rejects the EMA block above; look for the targeted error.
+    matching = [e for e in errors if (e.path, e.code) == (dotted, code)]
+    assert len(matching) == 1, _pairs(errors)
+    assert hint in matching[0].hint
 
 
 def test_number_accepts_int(valid_config: dict) -> None:
-    """A ``number`` key accepts an int, and nullable blocks accept null."""
+    """A ``number`` key accepts an int, and nullable blocks accept a body."""
     valid_config["training"]["grad_clip"] = 1
     valid_config["training"]["ema"] = {"max_decay": 1, "update_after_step": 10}
-    valid_config["training"]["scheduler"] = {"name": "S", "args": {}}
-    assert _errors(valid_config) == []
+    sched = {"name": "CosineWithWarmupScheduler", "args": {}}
+    valid_config["training"]["scheduler"] = sched
+    # The array epoch supports neither EMA nor clipping; only that is reported.
+    assert _pairs(_errors(valid_config)) == [
+        ("training.ema", "incompatible"),
+        ("training.grad_clip", "incompatible"),
+    ]
 
 
 def test_optional_sections_may_be_absent(valid_config: dict) -> None:
@@ -177,6 +184,9 @@ def test_epochs_cycle_le_total(valid_config: dict) -> None:
 # --- dataset specs -----------------------------------------------------------
 
 
+_TABLE = {"csv_path": "t.csv", "input_cols": ["a", "b"], "target_cols": ["c"]}
+
+
 def _mixture(*weights: float) -> dict:
     """Build a mixture dataset spec with the given member weights.
 
@@ -187,9 +197,25 @@ def _mixture(*weights: float) -> dict:
         dict: The spec.
     """
     return {
-        "mixture": [{"weight": w, "dataset": "D", "args": {}} for w in weights],
+        "mixture": [
+            {"weight": w, "dataset": "TabularCSV_DataSet", "args": dict(_TABLE)}
+            for w in weights
+        ],
         "length": 100,
     }
+
+
+def _structural(errors: list[ConfigError]) -> list[ConfigError]:
+    """Drop errors about component names and args, keeping structure errors.
+
+    Args:
+        errors (list[ConfigError]): Validation errors.
+
+    Returns:
+        list[ConfigError]: Errors not under an ``args`` path and not
+            ``unknown_name``.
+    """
+    return [e for e in errors if e.code != "unknown_name" and ".args" not in e.path]
 
 
 def test_mixture_is_valid(valid_config: dict) -> None:
@@ -229,7 +255,7 @@ def test_dataset_spec_errors(
     """Malformed dataset and mixture specs are reported per member."""
     valid_config["data"]["train"] = spec
     valid_config["data"]["validation"] = {"dataset": "D"}
-    errors = _errors(valid_config)
+    errors = _structural(_errors(valid_config))
     assert _pairs(errors) == expected
     assert hint in errors[0].hint
 
@@ -248,17 +274,21 @@ def test_from_pretrained(valid_config: dict) -> None:
     ("model", "expected", "hint"),
     [
         (
-            {"name": "M", "args": "from_pretrained"},
+            {"name": "SwiGLU_mlp", "args": "from_pretrained"},
             [("model.init.pretrained", "missing")],
             "Add model.init.pretrained",
         ),
         (
-            {"name": "M", "args": "from_checkpoint"},
+            {"name": "SwiGLU_mlp", "args": "from_checkpoint"},
             [("model.args", "constraint")],
             "'from_pretrained'",
         ),
         (
-            {"name": "M", "init": {"pretrained": "m.pth", "trainable": ["head"]}},
+            {
+                "name": "SwiGLU_mlp",
+                "args": {"input_dim": 2, "output_dim": 1},
+                "init": {"pretrained": "m.pth", "trainable": ["head"]},
+            },
             [("model.init.trainable", "constraint")],
             "all parameters",
         ),

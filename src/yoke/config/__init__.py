@@ -8,15 +8,21 @@ The public API:
 
 - :func:`load` reads a config and applies ``extends``, ``--set`` overrides, and
   ``like``/``set`` data splits, returning a :class:`ResolvedConfig`.
+- :func:`resolve` fills every default, giving the config that will run.
 - :func:`validate` returns every problem in a config as a :class:`ConfigError`.
+- :func:`catalog` describes the registered components (the discovery API).
+- :func:`json_schema` generates a JSON Schema for config files.
 - :func:`check_call_args` checks keyword arguments against a signature.
+
+The components a config may name are listed in :mod:`yoke.config.registry`.
 
 See ``dev_plans/config_driven_harness.md`` for the design.
 """
 
+from yoke.config.catalog import catalog
 from yoke.config.errors import ERROR_CODES, ConfigError, ConfigLoadError
-from yoke.config.loader import SCHEMA_VERSION, ResolvedConfig, load
-from yoke.config.validate import check_call_args, validate
+from yoke.config.loader import SCHEMA_VERSION, ResolvedConfig, load, resolve
+from yoke.config.validate import check_call_args, json_schema, validate
 
 __all__ = [
     "ERROR_CODES",
@@ -24,7 +30,10 @@ __all__ = [
     "ConfigError",
     "ConfigLoadError",
     "ResolvedConfig",
+    "catalog",
     "check_call_args",
+    "json_schema",
     "load",
+    "resolve",
     "validate",
 ]

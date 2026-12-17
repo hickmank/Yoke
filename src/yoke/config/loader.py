@@ -11,8 +11,12 @@ example one received over MCP). :func:`load` turns a source into a
    only what differs (``data.validation: {like: train, set: {...}}``).
 
 Overrides apply before ``like:``, so ``--set data.train.args.npz_dir=...`` also
-reaches a validation split that is ``like: train``. Filling defaults from the
-component registry and validation are separate steps (see
+reaches a validation split that is ``like: train``.
+
+:func:`resolve` then fills every default (step 4 of the plan): structural
+defaults such as ``epochs.cycle = epochs.total``, and each registered
+component's signature defaults. The result states everything that will run, and
+it is what gets recorded and hashed. Validation is a separate step (see
 :mod:`yoke.config.validate`).
 
 Configs never contain templates or expressions: every source is valid YAML or
@@ -32,6 +36,7 @@ from typing import Any
 import yaml
 
 from yoke.config.errors import ConfigError, ConfigLoadError
+from yoke.config import registry
 
 #: The only config schema version this code understands (``yoke_config: 1``).
 SCHEMA_VERSION = 1
@@ -541,3 +546,131 @@ def _apply_like(data: dict[str, Any], errors: list[ConfigError]) -> None:
         for dotted, value in changes.items():
             _set_or_record(resolved, str(dotted), value, f"{path}.set.{dotted}", errors)
         splits[name] = resolved
+
+
+#: Defaults of the ``execution`` block.
+EXECUTION_DEFAULTS = {"device_type": "cuda", "num_workers": 0}
+
+#: Where each component kind's name and args sit, as (kind, block path).
+_COMPONENT_BLOCKS = (
+    ("model", "model"),
+    ("loss", "loss"),
+    ("optimizer", "training.optimizer"),
+    ("scheduler", "training.scheduler"),
+)
+
+
+def resolve(cfg: ResolvedConfig) -> ResolvedConfig:
+    """Fill every default into a loaded config.
+
+    Unknown component names and malformed blocks are left as they are, so this
+    is safe to call before :func:`yoke.config.validate.validate`, which reports
+    them. Directive values (``{series: ...}``, ``{const: ...}``) are kept, and
+    ``model.args: from_pretrained`` stays as written (the checkpoint supplies
+    those args).
+
+    Args:
+        cfg (ResolvedConfig): A config from :func:`load`.
+
+    Returns:
+        ResolvedConfig: A new config with defaults filled; ``cfg`` is unchanged.
+    """
+    data = copy.deepcopy(cfg.data)
+    if isinstance(data.get("execution", {}), dict):
+        execution = data.setdefault("execution", {})
+        for key, value in EXECUTION_DEFAULTS.items():
+            execution.setdefault(key, value)
+
+    for kind, dotted in _COMPONENT_BLOCKS:
+        block = _get_or_none(data, dotted)
+        if isinstance(block, dict) and isinstance(block.get("name"), str):
+            if kind != "model":
+                block.setdefault("args", {})
+            elif "args" not in block:
+                block["args"] = {}
+            _fill_args(registry.get(kind, block["name"]), block.get("args"))
+
+    splits = data.get("data")
+    if isinstance(splits, dict):
+        for spec in splits.values():
+            _resolve_dataset_spec(spec)
+
+    training = data.get("training")
+    if isinstance(training, dict):
+        _resolve_training(training)
+    return ResolvedConfig(data=data, sources=cfg.sources)
+
+
+def _get_or_none(data: dict, dotted: str) -> object:
+    """Return the value at a dotted path, or ``None`` if it does not exist.
+
+    Args:
+        data (dict): The config.
+        dotted (str): The path.
+
+    Returns:
+        object: The value, or ``None``.
+    """
+    try:
+        return get_path(data, dotted)
+    except KeyError:
+        return None
+
+
+def _fill_args(entry: registry.Entry | None, args: object) -> None:
+    """Add an entry's signature defaults to ``args`` where they are absent.
+
+    Args:
+        entry (registry.Entry | None): The component, or ``None`` if unknown.
+        args (object): The config's args mapping, changed in place. Anything
+            other than a dict (such as ``from_pretrained``) is left alone.
+    """
+    if entry is None or not isinstance(args, dict):
+        return
+    for key, value in registry.signature_defaults(entry).items():
+        args.setdefault(key, value)
+
+
+def _resolve_dataset_spec(spec: object) -> None:
+    """Fill defaults into one split's dataset or mixture spec.
+
+    Args:
+        spec (object): The spec, changed in place.
+    """
+    if not isinstance(spec, dict):
+        return
+    members = spec.get("mixture")
+    if isinstance(members, list):
+        spec.setdefault(
+            "length", registry.signature_defaults(registry.MIXTURE)["length"]
+        )
+    else:
+        members = [spec]
+    for member in members:
+        if isinstance(member, dict) and isinstance(member.get("dataset"), str):
+            member.setdefault("args", {})
+            _fill_args(registry.get("dataset", member["dataset"]), member["args"])
+
+
+def _resolve_training(training: dict) -> None:
+    """Fill the defaults of the ``training`` block.
+
+    Args:
+        training (dict): The block, changed in place.
+    """
+    for key in ("scheduler", "ema", "grad_clip"):
+        training.setdefault(key, None)
+    epochs = training.get("epochs")
+    if isinstance(epochs, dict) and "total" in epochs:
+        epochs.setdefault("cycle", epochs["total"])
+
+    entry = None
+    if isinstance(training.get("epoch_fn"), str):
+        entry = registry.get("epoch_fn", training["epoch_fn"])
+    if isinstance(training.setdefault("epoch_args", {}), dict):
+        _fill_args(entry, training["epoch_args"])
+
+    ema = training.get("ema")
+    if isinstance(ema, dict):
+        for key, value in registry.ema_defaults(entry).items():
+            ema.setdefault(key, value)
