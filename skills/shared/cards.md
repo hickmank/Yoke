@@ -18,6 +18,15 @@ Which skill reads which card:
 When a progress file exists (`dev_plans/<project>_training.md`, see
 `skills/shared/interview_conventions.md`), cards are also copied there.
 
+**Two routes.** Most harnesses are now *config harnesses*: a
+`training_config.yaml` that names registered components, trained by
+`yoke-train` with no train script (`docs/source/config_driven_harness.rst`).
+For that route the component cards carry a `registry:` field (the name a
+config uses, or "needs entry") and a `config:` field holding the card's YAML
+fragment. `yoke-new-harness` assembles `training_config.yaml` from those
+fragments. Fields marked *(script route)* are used only when a harness needs
+a hand-written train script.
+
 ## Dataset card (from `yoke-new-dataset`)
 
 ```
@@ -38,6 +47,11 @@ Dataset card
 - filelists:    applications/filelists/<name>_{train,validation,test}.txt
 - data paths:   which CLI args carry them (e.g. --NPZ_DIR, --FILELIST_DIR)
 - constraints:  e.g. "batch_size must be 1", "needs design CSV"
+- registry:     the registered name (yoke-config catalog --kind dataset), or
+                "needs entry" (then yoke-new-dataset adds it)
+- config:       the data.train fragment, e.g.
+                  dataset: CYL_2frame_canonical_DataSet
+                  args: {npz_dir: ..., file_prefix_list: {series: [...]}}
 ```
 
 ## Model card (from `yoke-model`)
@@ -47,13 +61,19 @@ Model card
 - class:         yoke.models.<module>.<ClassName>
 - new module:    src/yoke/models/<module>.py, or "existing"
 - test file:     tests/models/test_<module>.py, or "n/a"
-- model args:    the make_model_args dict, with which keys come from CLI flags
-                 or CSV columns
+- model args:    (script route) the make_model_args dict, with which keys
+                 come from CLI flags or CSV columns
 - forward call:  e.g. model(input_frames, in_vars, out_vars, lead_times)
 - input/output:  shapes with B, matching the Dataset card
 - constraints:   e.g. image size divisible by patch_size, num_input_frames=2
 - parameters:    count for the chosen configuration
 - memory note:   rough per-GPU (or per-CPU-node) estimate, or "not estimated"
+- registry:      the registered name, or "needs entry", or "script only in v1"
+- config:        the model fragment, e.g.
+                   name: LodeRunnerViT
+                   args: {default_vars: {const: CANONICAL_FIELDS}, ...}
+                   init: {pretrained: <path>}   # fine-tuning only
+                 and which args a study sweeps (as dotted CSV columns)
 ```
 
 ## Loss card (from `yoke-new-loss`)
@@ -67,9 +87,14 @@ Loss card
 - output shape:  what forward returns with the chosen reduction,
                  e.g. (B, C) for reduction="none"
 - datasteps:     which datasteps / DATASTEP_FN tags accept this shape
-- loss_builder:  the harness snippet, e.g.
+- loss_builder:  (script route) the harness snippet, e.g.
                  functools.partial(LpLoss, d=2, p=2, reduction="none")
 - caveats:       e.g. "uses batch statistics; depends on batch size"
+- registry:      the registered name, or "needs entry", or "script only in v1"
+                 (wrappers with tensor or callable arguments)
+- config:        the loss fragment, e.g.
+                   name: LpLoss
+                   args: {d: 2, p: 2, method: abs, eps: 1.0e-4, reduction: none}
 ```
 
 ## Step card (from `yoke-new-training-step`)
@@ -83,10 +108,18 @@ Step card
 - contract:      the batch tuple the datasteps unpack
 - model call:    e.g. model(input_frames, in_vars, out_vars, lead_times)
 - loss shape:    what loss_fn must return, e.g. (B, C) or elementwise
-- loss builder:  suggested loss_builder for HarnessTrainer
-- epoch_kwargs:  extra kwargs the harness must pass, with meaning
+- loss builder:  (script route) suggested loss_builder for HarnessTrainer
+- epoch_kwargs:  (script route) extra kwargs the harness must pass, with
+                 meaning
 - records:       CSV columns written per batch, e.g. epoch, batch, loss
 - tests:         test file paths
+- registry:      the registered epoch function (and variant, e.g.
+                 train_DDP_loderunner_epoch with dataset: pli_2frame_lp), or
+                 "needs entry"
+- config:        the training fragment, e.g.
+                   epoch_fn: train_DDP_loderunner_multidataset_epoch
+                   epoch_args: {}
+                 (grad_clip and EMA go in training.grad_clip / training.ema)
 ```
 
 ## Slurm card (from `yoke-slurm-template`)
@@ -102,7 +135,10 @@ Slurm card
 - wall time:     per cycle
 - CSV keys:      <KEY>s the template needs from the study CSV,
                  e.g. KNODES, NGPUS, allocation, train_script
-                 (CPU mode: no KNODES/NGPUS)
+                 (CPU mode: no KNODES/NGPUS; config harness: no train_script)
+- launch line:   python -u <train_script> @<INPUTFILE> (script route), or
+                 python -u -m yoke.cli.train @<INPUTFILE> (config harness;
+                 srun in front for multi-GPU)
 - env:           environment activation line(s) used
 - not verified:  anything that can only be checked by a real job
 ```

@@ -12,7 +12,7 @@ folder of Yoke-specific notes it loads as needed.
 | `yoke-model` | A chosen, sized Yoke model, or a new one composed from Yoke blocks + tests |
 | `yoke-new-loss` | A chosen or new loss in `src/yoke/losses/` with the right output shape + tests |
 | `yoke-new-training-step` | Train/eval datasteps + epoch function in `src/yoke/utils/training/` + tests |
-| `yoke-new-harness` | An `applications/harnesses/<name>/` directory on `HarnessTrainer` |
+| `yoke-new-harness` | An `applications/harnesses/<name>/` directory: a config harness (`training_config.yaml`, no code) or a `HarnessTrainer` script |
 | `yoke-slurm-template` | `training_slurm.tmpl` (+ `evaluation_slurm.tmpl`) for the current cluster; saves a machine profile |
 | `yoke-launch-study` | Readiness checks, CPU preflight, the exact launch command, and submission if the user asks (SLURM) |
 | `yoke-run-doctor` | Diagnosis of a submitted run, in any later session |
@@ -22,10 +22,13 @@ Typical flow:
 
 ```
                  yoke-train-my-data   (progress file: dev_plans/<project>_training.md)
+                          │   yoke-config catalog: is every piece registered already?
                           │
    yoke-new-dataset → yoke-model → yoke-new-loss → [yoke-new-training-step]
+     (each registers what it adds in src/yoke/config/registry.py)
                           │
                   yoke-new-harness → [yoke-slurm-template]
+     (config harness: training_config.yaml from the cards; script: fallback)
                           │
                   yoke-launch-study → prints command; user submits, or asks the agent to
                           ⋮   hours or days later, any session
@@ -34,6 +37,18 @@ Typical flow:
 
 Skills hand results to each other through short **cards**
 (`shared/cards.md`) written into a `dev_plans/` notes file.
+
+## Config-driven harnesses
+
+The default harness is a **config harness**: a `training_config.yaml` that
+names registered components, trained by `yoke-train`, with no train script.
+`yoke-config` (read-only) lists the registered components (`catalog`), checks
+a config and returns every problem with a fix-it hint (`validate`), shows the
+config with defaults filled (`resolve`), and counts a model's parameters
+(`inspect-model`). Study sweeps are dotted CSV columns
+(`model.args.embed_dim`). See `docs/source/config_driven_harness.rst`; the
+design is `dev_plans/config_driven_harness.md`. A script harness remains the
+fallback for what a config cannot express.
 
 ## Using the skills through Nomad
 
@@ -44,8 +59,10 @@ Nomad MCP server that offers Yoke models (the `nomad_yoke` package's
 **fine-tune spec** (base model, data, training overrides), and the server
 checks it against the model's recipe and runs the Yoke harness. This is the
 first slice of the config-driven direction in
-`dev_plans/config_driven_harness_idea.md`. Pretrained starts in a harness use
-`yoke.utils.builders.build_from_pretrained` (`--pretrained_model`).
+`dev_plans/config_driven_harness.md`; moving the server onto `yoke-config`
+and `yoke-train` is a planned follow-up outside Yoke. Pretrained starts in a
+harness use `yoke.utils.builders.build_from_pretrained` (`--pretrained_model`),
+or `model.init.pretrained` in a config.
 
 ## Layout
 
@@ -101,6 +118,13 @@ Skills refer to each other's files by **repo-root paths**
 - that every `yoke.` dotted name imports;
 - that each row of `shared/batch_contracts.md` matches the tuple its
   datastep unpacks;
+- that the models and losses in the catalogs are registered for configs or
+  listed as unregistered with a reason.
+
+`tests/config/test_registry.py` also checks that the config registry's
+contracts agree with `shared/batch_contracts.md`, and that every public
+dataset, loss, LR scheduler, and DDP epoch function is registered or listed
+in `UNREGISTERED`.
 - that saved machine profiles are dated and keep the allocation warning.
 
 When you rename or change code that the skills mention, update them in the

@@ -44,7 +44,10 @@ Read first:
 
 Run checks 1–3 of `launch_checks.md` (environment, rendering, data and
 filelists). Report each as pass or fail, with the evidence, and stop at the
-first failure.
+first failure. For a config harness (one with a `training_config.yaml`),
+rendering also validates every study's config, and check 3 is one
+`yoke-config validate --check-paths` per study; explain a failing
+`ConfigError` from its path, code, and hint.
 
 ### 3. Preflight
 
@@ -62,7 +65,8 @@ Show:
   CSV and the production CSV;
 - what the run will produce, and where (`runs/study_NNN/`: `.out`/`.err` per
   cycle, record CSVs, `studyNNN_modelState_epochEEEE.pth` checkpoints,
-  restart files);
+  restart files; for a config harness also `studyNNN_config.yaml`,
+  `resolved_config.yaml`, and `resolved_config.sha256`);
 - how to watch it: `squeue -u $USER`,
   `tail -f runs/study_001/study001_epoch*.out`, and
   `yoke-plot-loss --basedir ./runs --IDX 1`.

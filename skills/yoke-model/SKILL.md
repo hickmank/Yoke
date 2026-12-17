@@ -32,6 +32,9 @@ Load when composing:
 - Read the Dataset card. Write down the input and target tensors (shapes,
   channels, frames, extra inputs such as lead times or vectors) and the batch
   contract.
+- Run `yoke-config catalog --kind model` (read-only): the models a config can
+  name, each with its call family and the epoch functions that can call it.
+  `model_catalog.md` marks every model "config-ready" or "script only in v1".
 - Create or extend the design notes file `dev_plans/<project>_model.md`.
 
 ### 2. Requirements (round 1)
@@ -66,11 +69,24 @@ Using `model_catalog.md`, propose **one or two** candidates. For each:
     dimension, `num_input_frames` 1 or 2, and token count
     `N = (H/ph)*(W/pw)` (attention cost grows with `N²`).
   - CNN surrogates: the output size works out (shape walk-through).
-- Size: build it on the CPU (with the user's OK) and report the parameter
-  count for a small, a medium, and the proposed configuration, plus a rough
-  memory note.
-- Which arguments go in `make_model_args` as fixed values, which become CLI
-  flags, and which become CSV columns for a sweep.
+- Size: write the `model:` block of a minimal config and run
+  `yoke-config inspect-model <config>` (with the user's OK; it builds the
+  model on the CPU, without data) for a small, a medium, and the proposed
+  configuration. Report the parameter counts and a rough memory note.
+  `yoke-config validate` on the same config checks the registered
+  constraints (for `LodeRunnerViT`: the head dimensions, and that
+  `num_input_frames` matches the contract).
+- Config route: the `model.args` YAML, with constants as
+  `default_vars: {const: CANONICAL_FIELDS}` and lists for tuples. Arguments a
+  study sweeps become **dotted CSV columns** (`model.args.embed_dim`); there
+  is no expression language, so derived values (`attention_head_dim =
+  embed_dim / num_attention_heads`) are written out and swept together.
+- Starting from a trained model of the same architecture: `model.init:
+  {pretrained: <checkpoint>}`, with `model.args: from_pretrained` to take the
+  architecture from the checkpoint. Anything that changes the architecture
+  (partial loads, replaced layers, freezing) needs a train script.
+- Script route only: which arguments go in `make_model_args` as fixed values,
+  and which become CLI flags.
 
 If one fits, skip to step 6 (no new code).
 
@@ -103,13 +119,22 @@ Write this in the notes file and **wait for approval**.
     `yoke.utils.checkpointing.load_model_and_optimizer`, and get the same output;
   - the parameter count for a reference configuration (guards against
     accidental changes).
-- Verify: `pytest -Werror tests/models/test_<module>.py`, plus `ruff check`,
-  `ruff check --preview`, and `ruff format --check --diff`
-  (`src/yoke/models` is lint-blocking in CI).
+- **Register it** in `src/yoke/config/registry.py`, in the same change: an
+  `Entry("model", ...)` with its call `family` (a `FAMILIES` key; add a
+  family only if no existing one describes the forward call, together with
+  the epoch functions that can call it), `adapters` for tuple arguments, and
+  `constraints` for the checks above. Add the model to the Summary table of
+  `model_catalog.md` as config-ready.
+- Verify: `pytest -Werror tests/models/test_<module>.py
+  tests/config/test_registry.py tests/skills/test_skill_files.py`, plus
+  `ruff check`, `ruff check --preview`, and `ruff format --check --diff`
+  (`src/yoke/models` is lint-blocking in CI). Then
+  `yoke-config catalog --name <ClassName>` and `yoke-config inspect-model` on
+  a minimal config.
 
 ### 6. Hand off
 
 Write the **Model card** (`skills/shared/cards.md`) in the notes file and the
-progress file: class, `make_model_args` sketch, forward call, constraints,
-parameter count, memory note. Show it and return to the calling skill
+progress file: class, the `registry:` name and `config:` fragment (with the
+swept arguments), forward call, constraints, parameter count, memory note. Show it and return to the calling skill
 (`yoke-train-my-data` or `yoke-new-harness`).

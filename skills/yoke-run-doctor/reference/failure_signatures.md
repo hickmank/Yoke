@@ -123,6 +123,38 @@ any resubmission is run by the user.
   `skills/yoke-launch-study/reference/launch_checks.md` (check 3); regenerate
   the filelists if needed.
 
+## Config harnesses (`yoke-train`)
+
+### Config validation failed at job start
+
+- **Shows:** the job ends within seconds; `.err` has
+  `yoke-train: N config error(s):`, one line per error, then
+  `YOKE_CONFIG_ERRORS [...]`, and the exit code is 2. No records or
+  checkpoint.
+- **Cause:** read each error's `path`, `code`, and `hint`. At job start
+  `yoke-train` also checks paths, so `path_not_found` (data, filelist,
+  pretrained checkpoint missing on the compute node's file system) is the
+  usual one. Other codes mean the study config changed after
+  `yoke-start-study` validated it, or Yoke was updated.
+- **Propose:** fix what the hint names in the study's `studyNNN_config.yaml`
+  (first cycle) or confirm the paths with `yoke-config validate
+  studyNNN_config.yaml --check-paths` (see
+  `skills/yoke-launch-study/reference/launch_checks.md`, check 3), then give
+  the user the resubmission command.
+
+### Config hash changed mid-chain
+
+- **Shows:** a continuation cycle exits with code 2 and a `constraint` error
+  saying the resolved config's hash differs from the one the study started
+  with. No checkpoint for that cycle.
+- **Cause:** between cycles, `studyNNN_config.yaml` was edited, a `--set` in
+  the restart input changed, or Yoke was updated and a default changed. The
+  chain stops on purpose: continuing would mix two configs in one run.
+- **Propose:** compare `yoke-config resolve studyNNN_config.yaml` with
+  `resolved_config.yaml`. Restore the config if the edit was a mistake. If
+  the change is wanted, start a new study instead (or, if the user decides
+  so, a fresh run from the last checkpoint as a pretrained start).
+
 ## Resubmission chain
 
 ### Chain stopped without an error

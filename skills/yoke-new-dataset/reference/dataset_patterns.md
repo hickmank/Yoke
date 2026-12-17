@@ -142,6 +142,20 @@ splits the index range into blocks in proportion to `weights` and sends each
 index to one dataset. All members must return the same contract. Pair it
 with the varchan contract when channel sets differ.
 
+In a config, a mixture is written as a list rather than built in code:
+
+```yaml
+data:
+  train:
+    mixture:
+      - {weight: 1.0, dataset: LSC_2frame_canonical_DataSet, args: {...}}
+      - {weight: 1.0, dataset: CYL_2frame_canonical_DataSet, args: {...}}
+    length: 1000000          # optional, MixedDataSet's length
+```
+
+Weight `0` leaves a member out: it is not built and its paths are not
+checked. The validator checks that the members share one contract.
+
 ## Docstring and annotation checklist
 
 - Module docstring: what data, which models or contract it feeds, and the

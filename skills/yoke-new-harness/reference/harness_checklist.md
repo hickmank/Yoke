@@ -7,8 +7,37 @@ cleanest example is `applications/harnesses/ch_ldrViT_lsc_cyl/`. For a 1-step
 post-training evaluation, see `applications/harnesses/ch_DDP_loderunner/`.
 
 Full write-up: `docs/source/harness_trainer.rst` and `AGENTS.md` §4–5a.
+Config harnesses: `docs/source/config_driven_harness.rst` and `AGENTS.md` §5b.
 
-## Files
+## Config harness (the default)
+
+Examples: `applications/harnesses/ro_tpbf_mlp_cfg/` and
+`applications/harnesses/ch_ldrViT_lsc_cyl_cfg/`.
+
+| File | Required | Purpose |
+| --- | --- | --- |
+| `training_config.yaml` | yes | The base config; validate with `yoke-config validate` |
+| `training_input.tmpl` | yes | `--studyIDX`, `--config study<studyIDX>_config.yaml`, and the continuation block |
+| `training_slurm.tmpl` or `training_shell.tmpl` | yes | Launches `python -u -m yoke.cli.train @<INPUTFILE>` |
+| `cp_files.txt` | yes | Must exist (it may be empty); small study-relative inputs, if any |
+| `<study>.csv` | yes | `studyIDX`, dotted config columns, and template `<KEY>` columns |
+| `<study>_smoke.csv` | recommended | 2–3 tiny rows for a first test on the cluster |
+| `README.md` | yes | As below, plus the dotted columns and what each varies |
+
+`training_config.yaml` is assembled from the cards' `config:` fragments:
+`data` (Dataset card), `model` (Model card), `loss` (Loss card),
+`training.epoch_fn`/`epoch_args` (Step card), and the remaining `training`
+and `execution` settings from the interview. Comment non-obvious values in
+the YAML (why a weight is 0, which values a study sweeps). There is no
+expression language: write derived values out, and the validator checks the
+registered constraints. Keep data paths absolute, or study-relative with the
+files listed in `cp_files.txt` (`yoke-train` runs in the study directory).
+
+For a pretrained start, set `model.init.pretrained` (or leave `init: {}` so
+a study column can set it). Changes the config cannot express (architecture
+surgery, custom losses with tensors) need the script route below.
+
+## Script harness: files
 
 | File | Required | Purpose |
 | --- | --- | --- |
@@ -24,7 +53,7 @@ Full write-up: `docs/source/harness_trainer.rst` and `AGENTS.md` §4–5a.
 Directory naming: existing harnesses use a machine prefix (`ch_` Chicoma,
 `vt_` Venado, `se_` ...) plus the model and data. Ask the user.
 
-## The train script
+## Script harness: the train script
 
 Structure (see `train_ldrViT_2frame_lsc_cyl.py`):
 

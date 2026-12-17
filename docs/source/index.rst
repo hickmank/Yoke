@@ -41,6 +41,7 @@ navigable and follows consistent design principles.
    start_study
    evaluate_study
    harness_trainer
+   config_driven_harness
    plot_loss
    loderunner_animate
    prediction_modes

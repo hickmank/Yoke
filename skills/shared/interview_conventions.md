@@ -92,7 +92,12 @@ stage's design notes file, and all the cards (`skills/shared/cards.md`).
   the server owns the process. No other skill submits; `yoke-run-doctor`
   only proposes restart commands. The one exception to "no compute" is the
   CPU **preflight** (`--preflight`), a single forward pass that the user has
-  approved for that run.
+  approved for that run. `yoke-train` without `--preflight` **is training**:
+  run it only as `yoke-train ... --preflight` (or `python -m yoke.cli.train
+  ... --preflight`). `yoke-config` is read-only and never writes files, so its
+  commands (`catalog`, `validate`, `resolve`, `inspect-model`) are allowed in
+  every skill; `inspect-model` builds the model on the CPU, so ask first if the
+  model is large.
 - Never write credentials, tokens, or secrets into any file.
 - Never run `git commit` or `git push`. Leave changes in the working tree.
 

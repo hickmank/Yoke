@@ -10,18 +10,24 @@ Batch formats for each epoch function: `skills/shared/batch_contracts.md`.
 
 ## Summary
 
-| Model | Input → output | Epoch function used by harnesses | Example harness |
-| --- | --- | --- | --- |
-| `yoke.models.vit.swin.bomberman.LodeRunner` | fields `(B,C,H,W)` + lead time → fields | `train_DDP_loderunner_epoch` | `applications/harnesses/se_DDP_loderunner/` |
-| `yoke.models.vit.swin.bomberman.LodeRunnerViT` | 1 or 2 frames + lead time(s) → fields | `train_DDP_loderunner_epoch`, `train_DDP_loderunner_multidataset_epoch` | `applications/harnesses/ch_ldrViT/`, `applications/harnesses/ch_ldrViT_lsc_cyl/` |
-| `yoke.models.vit.swin.diffusion_bomberman.DiffusionLodeRunner` | conditioning + noised target → noise | `train_DDP_diffusion_loderunner_epoch` (wrapped) | `applications/harnesses/ch_DDP_diffLDR/` |
-| `yoke.models.CNNmodules.Image2VectorCNN` | image → vector | `train_DDP_array_epoch` | `applications/harnesses/ch_lsc_inverse/` |
-| `yoke.models.CNNmodules.Image2ScalarCNN` | image → scalar | `train_scalar_epoch` (not DDP; no harness uses it) | none |
-| `yoke.models.surrogateCNNmodules.tCNNsurrogate` | vector → image | `train_DDP_array_epoch` | `applications/harnesses/lsc_action/` |
-| `yoke.models.surrogateCNNmodules.jekelCNNsurrogate` | vector → image | `train_DDP_array_epoch` would fit; no harness uses it | none |
-| `yoke.models.hybridCNNmodules.hybrid2vectorCNN` | vector + 2 images → vector | `train_lsc_reward_epoch` | `applications/harnesses/ch_lsc_reward/` |
-| `yoke.models.policyCNNmodules.gaussian_policyCNN` | vector + 2 images → Gaussian | `train_lsc_policy_epoch` | `applications/harnesses/ch_lsc_policy/` |
-| `yoke.models.mnist_model.mnist_CNN` | `(N,1,28,28)` → 10 log-probs | bespoke loop (demo only) | `applications/harnesses/mnist_surrogate/` |
+The **Config** column says whether a config can name the model
+(`yoke-config catalog --kind model`) or only a train script can use it in v1;
+`src/yoke/config/registry.py` lists the reason for each script-only model.
+`tests/skills/test_skill_files.py` checks this column against the registry.
+
+| Model | Input → output | Epoch function used by harnesses | Example harness | Config |
+| --- | --- | --- | --- | --- |
+| `yoke.models.vit.swin.bomberman.LodeRunner` | fields `(B,C,H,W)` + lead time → fields | `train_DDP_loderunner_epoch` | `applications/harnesses/se_DDP_loderunner/` | script only in v1 |
+| `yoke.models.vit.swin.bomberman.LodeRunnerViT` | 1 or 2 frames + lead time(s) → fields | `train_DDP_loderunner_epoch`, `train_DDP_loderunner_multidataset_epoch` | `applications/harnesses/ch_ldrViT/`, `applications/harnesses/ch_ldrViT_lsc_cyl/` | config-ready |
+| `yoke.models.vit.swin.diffusion_bomberman.DiffusionLodeRunner` | conditioning + noised target → noise | `train_DDP_diffusion_loderunner_epoch` (wrapped) | `applications/harnesses/ch_DDP_diffLDR/` | script only in v1 |
+| `yoke.models.CNNmodules.Image2VectorCNN` | image → vector | `train_DDP_array_epoch` | `applications/harnesses/ch_lsc_inverse/` | script only in v1 |
+| `yoke.models.CNNmodules.Image2ScalarCNN` | image → scalar | `train_scalar_epoch` (not DDP; no harness uses it) | none | script only in v1 |
+| `yoke.models.surrogateCNNmodules.tCNNsurrogate` | vector → image | `train_DDP_array_epoch` | `applications/harnesses/lsc_action/` | script only in v1 |
+| `yoke.models.surrogateCNNmodules.jekelCNNsurrogate` | vector → image | `train_DDP_array_epoch` would fit; no harness uses it | none | script only in v1 |
+| `yoke.models.hybridCNNmodules.hybrid2vectorCNN` | vector + 2 images → vector | `train_lsc_reward_epoch` | `applications/harnesses/ch_lsc_reward/` | script only in v1 |
+| `yoke.models.policyCNNmodules.gaussian_policyCNN` | vector + 2 images → Gaussian | `train_lsc_policy_epoch` | `applications/harnesses/ch_lsc_policy/` | script only in v1 |
+| `yoke.models.mlp.SwiGLU_mlp` | vector → vector (residual SwiGLU MLP) | `train_DDP_array_epoch` | `applications/harnesses/ro_tpbf_mlp/`, `applications/harnesses/ro_tpbf_mlp_cfg/` | config-ready |
+| `yoke.models.mnist_model.mnist_CNN` | `(N,1,28,28)` → 10 log-probs | bespoke loop (demo only) | `applications/harnesses/mnist_surrogate/` | script only in v1 |
 
 Not for `HarnessTrainer`: the Lightning wrappers
 (`yoke.models.vit.swin.bomberman.Lightning_LodeRunner`,

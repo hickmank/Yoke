@@ -28,10 +28,27 @@ Read first:
 
 Load when the procedure says to:
 
+- `docs/source/config_driven_harness.rst` (the config format, `yoke-config`,
+  `yoke-train`, and config harnesses)
 - `skills/yoke-model/reference/model_catalog.md`
 - `skills/shared/batch_contracts.md`
 - `skills/yoke-new-harness/reference/study_csv_and_templates.md`
 - `skills/shared/cards.md`
+
+## Two routes
+
+- **Config harness (the default).** The run is a `training_config.yaml` that
+  names registered components; `yoke-train` trains it. No Python is written.
+  Use it when every piece is registered (`yoke-config catalog`), which the
+  cards' `registry:` fields record.
+- **Script harness (the fallback).** A `train_<name>.py` on `HarnessTrainer`,
+  for what a config cannot express in v1: architecture surgery, per-block
+  learning rates, losses or datasets with tensor or callable arguments, and
+  components marked "script only in v1" (see "Limits of v1" in
+  `docs/source/config_driven_harness.rst`).
+
+Decide the route in step 1 and record it in the notes file. The steps below
+say what differs per route.
 
 ## Procedure
 
@@ -41,7 +58,12 @@ Load when the procedure says to:
 - Ask, in a sentence, what the user wants to train: model, data, and goal.
 - List `applications/harnesses/`. Propose the **closest existing harness** to
   start from and say why. Copying its structure is much safer than starting
-  blank.
+  blank. Config harnesses to start from:
+  `applications/harnesses/ro_tpbf_mlp_cfg/` (tabular data, CPU) and
+  `applications/harnesses/ch_ldrViT_lsc_cyl_cfg/` (2-frame ViT, multi-GPU,
+  dataset mixture, fine-tuning).
+- Choose the route (see above) from the cards, or from
+  `yoke-config catalog` if there are no cards yet.
 - Ask for the harness directory name (existing names use a machine prefix
   such as `ch_` or `vt_`).
 - Create the design notes file `dev_plans/<harness_name>_harness.md`.
@@ -58,6 +80,12 @@ Load when the procedure says to:
   target machine** (these go in `training_input.tmpl`).
 - Mixing several datasets (`yoke.datasets.mixed_dataset.MixedDataSet`), with
   weights as CLI flags or CSV columns?
+- Config route: the Dataset card's `config:` fragment becomes `data.train`
+  (a `mixture:` list for several datasets; weight 0 leaves one out), and
+  `data.validation` is usually `{like: train, set: {...}}` with its own
+  filelists. Data paths go in the config. `yoke-train` runs in the **study**
+  directory, so use absolute paths, or list small files in `cp_files.txt` and
+  give study-relative paths (as `ro_tpbf_mlp_cfg` does).
 
 ### 3. Model (round 2)
 
@@ -75,6 +103,10 @@ use `model_catalog.md`:
   `yoke.utils.builders.build_from_pretrained` and `--pretrained_model`
   (weights only; fresh optimizer, schedule, and epoch count). Architecture
   surgery still needs a bespoke `model_builder`.
+- Config route: the Model card's `config:` fragment becomes `model:`. A
+  pretrained start is `model.init.pretrained` (with `model.args:
+  from_pretrained` to take the architecture from the checkpoint); a base
+  `init: {}` lets a study column set it per row.
 
 ### 4. Training recipe (round 3)
 
@@ -89,6 +121,12 @@ use `model_catalog.md`:
   EMA, grad clip, and `epoch_kwargs` (`channel_map`, `dataset` tag, ...).
 - `--batch_size`, `--train_batches`, `--val_batches`, `--TRAIN_PER_VAL`,
   `--total_epochs`, `--cycle_epochs`, `--num_workers`.
+- Config route: these are the `loss:` and `training:` blocks
+  (`epoch_fn`, `epoch_args`, `optimizer`, `scheduler`, `ema`, `grad_clip`,
+  `batch_size`, `epochs: {total, cycle}`, `batches: {train, val,
+  train_per_val}`) and `execution: {device_type, num_workers}`. The contract,
+  model-call, and loss-shape checks are done by `yoke-config validate`
+  (step 9), which also names what would fit.
 - Post-training evaluation: yes or no. Yes needs evaluation templates and
   an evaluator script. Base them on `applications/harnesses/ch_DDP_loderunner/`.
 
@@ -107,6 +145,9 @@ use `model_catalog.md`:
 - Shell: a `training_shell.tmpl` that runs `python <train_script>
   @<INPUTFILE>`. `yoke-start-study` writes `--submissionType` into the
   rendered input files, so continuation resubmits with the same type.
+- Config route: the submission template launches
+  `python -u -m yoke.cli.train @<INPUTFILE>` (with `srun` in front for
+  multi-GPU), and there is no `<train_script>` token.
 
 ### 6. Study design (round 5)
 
@@ -119,15 +160,21 @@ Read `study_csv_and_templates.md`, then ask:
 - Required columns: `studyIDX`, `train_script`, and whatever the submission
   template needs (`KNODES`, `NGPUS`, `allocation` for GPU templates; usually
   only `allocation` for CPU-mode templates).
+- Config route: values that vary are **dotted columns** naming config paths
+  (`model.args.embed_dim`, `training.optimizer.args.lr`), read as YAML; the
+  others (`KNODES`, `NGPUS`, `allocation`) fill the submission template.
+  There is no `train_script` column. See the dotted-column rules in
+  `study_csv_and_templates.md`.
 
 ### 7. Design and approval
 
 In the notes file, write:
 
 - the file list for the harness dir and what each holds;
-- the parser builders and new flags, `make_model_args`, the dataset,
-  optimizer, scheduler, and loss builders, the `HarnessTrainer(...)` call,
-  `epoch_kwargs`, and hooks;
+- config route: the full `training_config.yaml`;
+- script route: the parser builders and new flags, `make_model_args`, the
+  dataset, optimizer, scheduler, and loss builders, the `HarnessTrainer(...)`
+  call, `epoch_kwargs`, and hooks;
 - the full `training_input.tmpl` and the CSV header with rows;
 - the contract check result (dataset tuple, then datastep, then epoch
   function);
@@ -138,16 +185,52 @@ Show it and **wait for approval**.
 ### 8. Implement
 
 Write the files in `applications/harnesses/<name>/`, following
-`harness_checklist.md`: the train script, `training_input.tmpl` (ending with
-the `# <<optional:CONTINUATION>>` block), the submission template,
-`cp_files.txt`, the CSV(s), and `README.md`. Put any reusable logic in
-`src/yoke` (with tests), not in the script.
+`harness_checklist.md`:
+
+- config route: `training_config.yaml`, the short `training_input.tmpl`
+  (`--studyIDX`, `--config study<studyIDX>_config.yaml`, and the
+  continuation block), the submission template, `cp_files.txt` (it must
+  exist, but may be empty), the CSV(s), and `README.md`;
+- script route: the train script, `training_input.tmpl` (ending with the
+  `# <<optional:CONTINUATION>>` block), the submission template,
+  `cp_files.txt`, the CSV(s), and `README.md`. Put any reusable logic in
+  `src/yoke` (with tests), not in the script.
 
 ### 9. Verify (no jobs, no training)
 
 Run from inside the harness directory with the user's Python environment,
 and render into a **temporary** run directory so no existing `runs/` is
-touched:
+touched.
+
+**Config route:**
+
+1. `yoke-config validate training_config.yaml --json`: every problem at once,
+   each with a path and a hint. Fix them and run it again.
+2. Render (as in script route step 2 below). For a config harness,
+   `yoke-start-study --dryrun` also renders and **validates every row's
+   config**; a bad dotted column or value stops it before anything is created.
+3. `yoke-config validate <tmpdir>/study_001/study001_config.yaml --json`, and
+   the unfilled-token check (script route step 3) on the START files.
+4. Model size with no data:
+   `yoke-config inspect-model <tmpdir>/study_001/study001_config.yaml`
+   (builds the model on the CPU; ask first if it is large).
+5. **Preflight** (sample data on this machine, and the user agrees), from the
+   rendered study directory, with `--set` pointing the data paths at the
+   samples:
+
+   ```bash
+   cd <tmpdir>/study_001
+   <python> -m yoke.cli.train @study001_START.input --preflight \
+       --set data.train.args.<path arg>=<sample path> \
+       --set data.validation.args.<path arg>=<sample path>
+   ```
+
+   `--preflight` writes nothing into the study directory. Interpret
+   failures with `skills/yoke-launch-study/reference/launch_checks.md`
+   (check 4).
+6. Delete the temporary run directory afterwards.
+
+**Script route:**
 
 1. Lint the script: `ruff check`, `ruff check --preview`,
    `ruff format --check --diff`.

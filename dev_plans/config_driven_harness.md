@@ -2,12 +2,11 @@
 
 Started 2026-12-16 on branch `config_driven_harness`. Status: **D1-D8 accepted
 2026-12-16 (all as recommended); implementation approved 2026-12-17. Phases
-1-5 done** (see §10 for progress and the small choices made while implementing). The
-pre-work fixes in §8 are done. Supersedes the rough idea in
-`dev_plans/config_driven_harness_idea.md` (written 2026-11-10). That file can be
-deleted once this plan is approved, but only together with repointing
-`skills/README.md:47`, which links to it (the skills test checks that linked
-paths exist). Revised 2026-12-16 after a review against the agent skills (§9).
+1-6 done** (see §10 for progress and the small choices made while implementing). The
+pre-work fixes in §8 are done. Supersedes the rough idea doc
+`config_driven_harness_idea.md` (written 2026-11-10), deleted in Phase 6 after
+`skills/README.md` was repointed here (it is in git history, commit
+`39ebbd2`). Revised 2026-12-16 after a review against the agent skills (§9).
 
 ## 1. Goal
 
@@ -578,8 +577,8 @@ instead of writing Python.
     - the new study-directory files (§3.8);
     - "config validation failed at job start";
     - "config hash changed mid-chain".
-23. `skills/yoke-finetune-mcp`: no change until Phase 7 (the server's spec is
-    unchanged).
+23. `skills/yoke-finetune-mcp`: no change until the server-side follow-up
+    (the server's spec is unchanged).
 24. `skills/README.md`:
     - repoint the idea-doc link to this plan, and only then delete the idea doc;
     - add the config route to the flow diagram.
@@ -594,17 +593,11 @@ instead of writing Python.
     mention `yoke-config` in `AGENTS.md` §6a. This is the minimal, established
     exception for docs.
 
-**Phase 7 (separate plan, nomad_yoke `main`, not this branch).** Replace the
-recipe flag-mapping layer with these:
-
-- a per-model **base config**, held by the operator;
-- an **overlay** from the agent, with paths limited by the operator's allowlist;
-- validation through `yoke-config validate --json` in the training env;
-- `yoke-train --preflight-report` for preflight.
-
-New MCP tools could later expose `catalog` and `validate`, so an agent can
-compose a new training run, not only a fine-tune. Phase 7 is listed here so the
-Yoke-side interfaces are shaped for it. It is not part of this plan's approval.
+**Server-side follow-up (outside Yoke).** Moving nomad_yoke's fine-tune tools
+onto this config interface (a base config, an agent overlay, `yoke-config
+validate --json`, `yoke-train --preflight-report`) is planned separately, in
+the Yoke_With_Nomad workspace rather than in this repo (moved there
+2026-12-17). The Yoke-side interfaces above were shaped for it.
 
 ## 5. Verification
 
@@ -1017,3 +1010,91 @@ Decisions and changes made during this phase:
 Not verified here (HPC smoke test by the user): LSC data, multi-GPU DDP on
 Chicoma, rocinante CPU runs, and real SLURM submission and continuation of
 either `_cfg` harness.
+
+### Phase 6 (done 2026-12-17)
+
+Docs and skills now take the config route first, with the script route as the
+fallback. Results: the full suite passed (1247) with `-Werror`. `ruff check`
+(also with `--preview`) and `ruff format --check` are clean on `src` and
+`tests`. The Sphinx build of `docs/source` (to a scratch directory) gives no
+warnings for the new page; the two `modules` warnings are older.
+
+Files, by plan item:
+
+- **27, done first.** New `docs/source/config_driven_harness.rst`, added to the
+  index. It is the full reference (config format, overlays, `yoke-config`,
+  `yoke-train`, config harnesses, adding a component, limits of v1), and the
+  skills point to it instead of repeating it. `AGENTS.md` gains §5b; §6a
+  mentions the config route and `yoke-config`. Also, beyond the plan's
+  wording: the §2 layout lists `config/`, `cli/train.py`, and `cli/config.py`,
+  and §7 shows the `yoke-config` and `yoke-train --preflight` commands.
+- **16.** `skills/shared/cards.md`: `registry:` and `config:` fields on the
+  Dataset, Model, Loss, and Step cards; script-only fields marked *(script
+  route)*; the Slurm card has a launch line, and no `train_script` for config
+  harnesses.
+- **17.** `yoke-train-my-data`: "can registered components express this?" (via
+  `yoke-config catalog`), the `registered: <name>` stage status, and
+  `execution.device_type`.
+- **18.** The four component skills each gain a "register it" step (in
+  `registry.py`) and `yoke-config catalog --name` / `validate` checks:
+  - `yoke-new-dataset`: YAML-friendly constructor arguments and `{series}`;
+    `dataset_patterns.md` documents `{mixture: ...}` and weight 0.
+  - `yoke-model`: `model.args` YAML, dotted sweeps, `from_pretrained`, call
+    families, `{const: ...}`, and sizing via `inspect-model`.
+  - `yoke-new-loss`: the `loss:` block, output shapes per reduction, and
+    wrappers marked script only.
+  - `yoke-new-training-step`: a new contract is three edits that must agree
+    (`DATASTEP_FN`, `batch_contracts.md`, `registry.py`).
+- **19.** `yoke-new-harness`:
+  - a "two routes" section, and per-round config-route instructions;
+  - step 9's config route uses `--dryrun` (which validates every row),
+    `yoke-config validate --json`, `inspect-model`, and
+    `python -m yoke.cli.train @study001_START.input --preflight --set ...`;
+  - `harness_checklist.md` has a config-harness section, and
+    `study_csv_and_templates.md` has the dotted-column rules, the short input
+    template, and the launch line.
+- **20.** `yoke-slurm-template` and the skeleton: the config-harness launch
+  line, required tokens without `<train_script>`, wall time against
+  `training.epochs.cycle`, and the CPU check via `execution.device_type`.
+- **21.** `yoke-launch-study` and `launch_checks.md`:
+  - check 1: `import yoke.config`;
+  - check 3: `yoke-config validate --check-paths`;
+  - check 4: `inspect-model` and the `yoke.cli.train` preflight;
+  - a `ConfigError` code table.
+- **22.** `yoke-run-doctor`: `run_layout.md` lists the study config, resolved
+  config and hash, and `filelists/`; `failure_signatures.md` adds "config
+  validation failed at job start" and "config hash changed mid-chain".
+- **23.** `yoke-finetune-mcp`: unchanged, as planned (until the server-side
+  follow-up).
+- **24.** `skills/README.md`: a config-harness section, the flow diagram, and
+  the CI checks list. The idea doc's link now points at this plan, and
+  `dev_plans/config_driven_harness_idea.md` was deleted (it is in git history,
+  commit `39ebbd2`).
+- **25.** `batch_contracts.md` stays hand-written, with a note that its
+  contract names are shared with the registry and checked by
+  `tests/config/test_registry.py`.
+- **26.** `tests/skills/test_skill_files.py`:
+  - new `test_catalog_matches_registry` (both directions: `config-ready` rows
+    are registered, `script only in v1` rows have an `UNREGISTERED` reason,
+    and every registered model and loss is in its catalog);
+  - the stale "Yoke does not declare PyYAML" docstring is fixed.
+
+Also:
+
+- **Catalog Config column.** `model_catalog.md` and `loss_catalog.md` gain a
+  Config column (`config-ready` / `script only in v1`).
+  - Rows added: `SwiGLU_mlp` (model catalog) and `VectorLpLoss` (loss
+    catalog), both previously missing.
+  - `registry.py` adds `UNREGISTERED` reasons for the 8 script-only catalog
+    models, and registers `torch.nn.L1Loss` (elementwise, like `MSELoss`).
+- **Catalog correction.** `loss_catalog.md` said array datasteps accept
+  `LpLoss(reduction="channel_mean")` `(B,)` and record it as is. In fact they
+  collapse a `(B,)` loss to one value per batch (`loss.mean(dim=())` reduces
+  everything), so the row and the "Array datasteps" note now say to use a
+  `(B, 1)` loss. The registry already rejected `(B,)` for the array contract.
+- **New conventions rule.** `skills/shared/interview_conventions.md` states
+  the plan's §3.5 rule: `yoke-train` without `--preflight` is training, while
+  `yoke-config` is read-only and allowed in every skill.
+
+Not verified: an agent actually following the updated skills end to end, on a
+cluster or here.

@@ -25,7 +25,10 @@ Read first:
 - Find the training step this loss will feed: from the Step card, the
   harness's `epoch_fn` and `dataset` tag, or the batch contract. Write down
   the **loss shape it requires** (elementwise, per channel `(B, C)`, or per
-  sample). Everything below must respect it.
+  sample). Everything below must respect it. `yoke-config catalog --name
+  <epoch function>` lists the accepted shapes and the registered losses (and
+  reductions) that produce them; `yoke-config catalog --kind loss` lists each
+  loss's output shape per `reduction`.
 - Create or extend the design notes file
   (`dev_plans/<project>_loss.md`, or a section in the harness notes).
 
@@ -55,10 +58,16 @@ In order of preference:
 
 1. **An existing loss** from the catalog, with arguments. For example
    `LpLoss(reduction="none")` for multi-scale fields with a per-channel
-   datastep, or `MSELoss(reduction="none")` for normalized data.
+   datastep, or `MSELoss(reduction="none")` for normalized data. For a config
+   harness this is a `loss:` block, for example
+   `{name: LpLoss, args: {d: 2, p: 2, reduction: none}}`; the validator
+   rejects a reduction whose shape the epoch function cannot take, and its
+   hint names the one that fits.
 2. **A wrapper or combination** of existing losses (mask, crop, weighted
    sum), written as a small `nn.Module` if it must be reused, or as a
    `build_loss()` function in the harness if it is a one-off composition.
+   Wrappers whose arguments are tensors or callables (a mask, another loss)
+   are **script only in v1**: a config cannot express them.
 3. **A new loss** in `src/yoke/losses/<name>.py`, only when the maths is
    genuinely new.
 
@@ -79,6 +88,11 @@ Show it and **wait for approval**.
   that defaults to `"none"` and returns the shape the training step needs.
   Use Google docstrings with the formula and the output shape for each
   reduction, and full annotations. Register any tensors as buffers.
+- **Register it** in `src/yoke/config/registry.py`, in the same change: an
+  `Entry("loss", ...)` whose `loss_shapes` maps every `reduction` value to
+  its output shape (a `LOSS_SHAPES` value), so the validator can check it
+  against each epoch function. Add it to the Summary table of
+  `loss_catalog.md` as config-ready.
 - `tests/losses/test_<name>.py` (model on `tests/losses/test_lp_loss.py`):
   - values against a hand computation on tiny tensors;
   - output shape for each reduction;
@@ -92,6 +106,9 @@ Show it and **wait for approval**.
 - `pytest -Werror tests/losses/test_<name>.py`.
 - `ruff check`, `ruff check --preview`, and `ruff format --check --diff` on
   the changed files (`src/yoke/losses` is lint-blocking in CI).
+- `pytest -Werror tests/config/test_registry.py tests/skills/test_skill_files.py`,
+  then `yoke-config catalog --name <ClassName>` and `yoke-config validate` on
+  a minimal config pairing the loss with its epoch function.
 - If a harness exists: the harness's `--preflight` (see
   `skills/yoke-launch-study/SKILL.md`, step 3), which runs the loss on a real
   batch.
@@ -99,5 +116,5 @@ Show it and **wait for approval**.
 ### 7. Hand off
 
 Write the **Loss card** (`skills/shared/cards.md`) in the notes file and the
-progress file, show it, and return to the calling skill (`yoke-train-my-data`
+progress file, with the `registry:` name and the `config:` fragment, show it, and return to the calling skill (`yoke-train-my-data`
 or `yoke-new-harness`).

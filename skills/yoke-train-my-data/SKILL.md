@@ -60,12 +60,19 @@ Explain, briefly and in plain words, and confirm with the user:
   `skills/shared/batch_contracts.md`). Explain it as "each example will be
   (input, target, ...)".
 - **What already exists** in Yoke for each piece, and what will need to be
-  built.
+  built. Ask first: **can registered components express this?** Run
+  `yoke-config catalog --json` (read-only; see
+  `docs/source/config_driven_harness.rst`). It lists every dataset, model,
+  loss, and epoch function a config can name, with their parameters, batch
+  contracts, and compatible partners. If a registered dataset reads the data
+  and registered pieces fit the task, the run needs **no new code**: only a
+  `training_config.yaml`. Otherwise, the stages below build what is missing
+  and register it.
 - **Device mode**: GPU clusters use multi-GPU DDP (the default). A CPU-only
-  cluster, or a model small enough that GPUs don't help, uses
-  `HarnessTrainer(..., device_type="cpu")`: one process per job on one CPU
-  node. Record the choice in the progress file; the harness and SLURM
-  stages need it.
+  cluster, or a model small enough that GPUs don't help, runs one process per
+  job on one CPU node (`execution.device_type: cpu` in a config harness;
+  `HarnessTrainer(..., device_type="cpu")` in a script). Record the choice in
+  the progress file; the harness and SLURM stages need it.
 
 Introduce each Yoke concept in one or two sentences the first time it comes
 up (dataset class, harness, study CSV, continuation, preflight).
@@ -83,7 +90,7 @@ Started: YYYY-MM-DD. Goal: <one line>. Machine: <cluster>.
 
 | Stage | Skill | Status | Notes file |
 | --- | --- | --- | --- |
-| Dataset | yoke-new-dataset | todo / existing: <class> / done | |
+| Dataset | yoke-new-dataset | todo / registered: <name> / existing: <class> / done | |
 | Model | yoke-model | | |
 | Loss | yoke-new-loss | | |
 | Training step | yoke-new-training-step | only if needed | |
@@ -102,8 +109,10 @@ Started: YYYY-MM-DD. Goal: <one line>. Machine: <cluster>.
 ## Decisions and open questions
 ```
 
-Mark stages that existing Yoke parts already cover (an existing dataset class,
-model, or loss) as `existing: <name>`.
+Mark stages that existing Yoke parts already cover as `registered: <name>`
+when the part is in the config registry (a config can name it), or
+`existing: <class>` when it exists but only a train script can use it (see
+"Limits of v1" in `docs/source/config_driven_harness.rst`).
 
 ### 4. Run the stages
 
@@ -115,7 +124,8 @@ In order, skipping stages that are covered:
    default fits; still record the Loss card.
 4. `yoke-new-training-step`: only if the batch contract, model call, or
    loss shape fits no existing training step.
-5. `yoke-new-harness`: build the harness directory.
+5. `yoke-new-harness`: build the harness directory. The default is a config
+   harness, assembled from the cards' `config:` fragments.
 6. `yoke-slurm-template`: only if no current template exists for the
    machine.
 7. `yoke-launch-study`: checks, preflight, the exact command, and, if the

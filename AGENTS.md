@@ -43,8 +43,10 @@ src/yoke/                      # THE installable package
     diffusion/
   lr_schedulers.py             # e.g. ConstantWithWarmupScheduler
   scheduled_sampling.py
+  config/                      # config-driven runs: loader, registry, validate, build
   cli/                         # console-script entry points
     start_study.py             # `yoke-start-study` launcher
+    train.py, config.py        # `yoke-train`, `yoke-config` (config-driven runs)
   harnesses/                   # HarnessStudy base class (study workflow + continuation)
     base.py
 
@@ -286,6 +288,41 @@ Shared builder helpers live in `yoke.utils.builders` (`build_adamw`,
 
 ---
 
+## 5b. Config-driven harnesses (`yoke-train`, `yoke-config`)
+
+A run can also be described by a declarative **config** (`training_config.yaml`;
+YAML, JSON, or a `dict`) that names registered components and gives their
+arguments. `yoke-train` builds it into a `HarnessTrainer` run, so no train
+script is written. Full write-up: `docs/source/config_driven_harness.rst`;
+design: `dev_plans/config_driven_harness.md`.
+
+- `src/yoke/config/`: `load` (overlays: `extends`, `--set`, `like`/`set`),
+  `resolve` (fills defaults), `validate` (structured `ConfigError`s with
+  `path`/`code`/`message`/`hint`, collected all at once), `build`,
+  `catalog`, `json_schema`.
+- `src/yoke/config/registry.py` is the one hand-written table of what a config
+  may name. Each entry has the component's batch contract (names as in
+  `skills/shared/batch_contracts.md`), call family, loss shapes, adapters, and
+  constraints. **A new dataset, model, loss, or epoch function gets its entry
+  in the same change**; `tests/config/test_registry.py` fails on a public
+  component that is neither registered nor in `UNREGISTERED` with a reason.
+- A harness dir with `training_config.yaml` is a **config harness**: its
+  `training_input.tmpl` holds only `--studyIDX`/`--config`/continuation, its
+  submission template runs `python -u -m yoke.cli.train @<INPUTFILE>`, and
+  study-CSV columns whose names contain a dot are config overrides
+  (`model.args.embed_dim`). `HarnessStudy` writes `study###_config.yaml` per
+  row and validates every row first. Examples:
+  `applications/harnesses/ro_tpbf_mlp_cfg/`,
+  `applications/harnesses/ch_ldrViT_lsc_cyl_cfg/`.
+- `yoke-train` writes `resolved_config.yaml`/`.sha256` into the run dir, adds
+  the config and hash to checkpoint `extra_state`, and refuses a continuation
+  whose resolved config changed. `yoke-train --preflight` is the config
+  route's preflight and writes nothing into the run dir.
+- Script harnesses stay the fallback for what a config cannot express
+  (architecture surgery, tensor- or callable-valued arguments).
+
+---
+
 ## 6. Conventions & expectations for changes
 
 - **Put reusable logic in `src/yoke`**, not in harness scripts. Harnesses should
@@ -335,6 +372,12 @@ runs the training itself after the user's explicit yes.
 epoch functions. `tests/skills/test_skill_files.py` keeps the skills in sync with
 the code, so update the skills when you rename or change code they mention.
 
+The skills take the **config route** first (§5b): they check what is
+registered with `yoke-config catalog`, assemble `training_config.yaml` from the
+cards, and verify with `yoke-config validate`, `inspect-model`, and
+`yoke-train --preflight`. `yoke-config` never writes files, so it is allowed
+in every skill, including the read-only ones.
+
 ---
 
 ## 7. Quick command reference
@@ -344,6 +387,12 @@ the code, so update the skills when you rename or change code they mention.
 pytest -Werror
 pytest --cov --cov-report term-missing
 ruff check && ruff format --check --diff
+
+# config-driven runs: discover, check, inspect (never writes files)
+yoke-config catalog --name LodeRunnerViT
+yoke-config validate training_config.yaml --check-paths --json
+yoke-config inspect-model training_config.yaml
+yoke-train --config training_config.yaml --preflight   # no training
 
 # the yoke-start-study CLI, run from inside a harness dir
 yoke-start-study --csv <hyperparams.csv> --rundir ./runs --cpFile cp_files.txt \

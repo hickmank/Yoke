@@ -695,6 +695,14 @@ _ENTRIES: tuple[Entry, ...] = (
         loss_shapes={"none": "elementwise", "mean": "scalar", "sum": "scalar"},
         exclude=("size_average", "reduce"),
     ),
+    Entry(
+        "loss",
+        "L1Loss",
+        "torch.nn:L1Loss",
+        summary="Mean absolute error (torch.nn.L1Loss). Use reduction: none.",
+        loss_shapes={"none": "elementwise", "mean": "scalar", "sum": "scalar"},
+        exclude=("size_average", "reduce"),
+    ),
     # --- epoch functions ------------------------------------------------------
     Entry(
         "epoch_fn",
@@ -897,6 +905,26 @@ UNREGISTERED: dict[str, str] = {
     "yoke.losses.masked_loss.MaskedLossMultiplicative": (
         "takes a mask tensor (script only in v1)"
     ),
+    # Models in skills/yoke-model/reference/model_catalog.md.
+    "yoke.models.vit.swin.bomberman.LodeRunner": (
+        "needs adapters for its window and patch arguments (script only in v1)"
+    ),
+    "yoke.models.vit.swin.diffusion_bomberman.DiffusionLodeRunner": (
+        "its epoch function needs device tensors (script only in v1)"
+    ),
+    "yoke.models.CNNmodules.Image2VectorCNN": "not yet registered",
+    "yoke.models.CNNmodules.Image2ScalarCNN": (
+        "its scalar epoch function is not DDP (script only in v1)"
+    ),
+    "yoke.models.surrogateCNNmodules.tCNNsurrogate": "not yet registered",
+    "yoke.models.surrogateCNNmodules.jekelCNNsurrogate": "not yet registered",
+    "yoke.models.hybridCNNmodules.hybrid2vectorCNN": (
+        "no registered lsc reward dataset (it takes a reward_fn callable)"
+    ),
+    "yoke.models.policyCNNmodules.gaussian_policyCNN": (
+        "no registered lsc policy dataset yet"
+    ),
+    "yoke.models.mnist_model.mnist_CNN": "demo with a bespoke loop, not HarnessTrainer",
     # Epoch functions with the DDP signature.
     f"{_EPOCH}.diff_loderunner.train_DDP_diffusion_loderunner_epoch": (
         "needs in_vars/out_vars device tensors (script only in v1)"

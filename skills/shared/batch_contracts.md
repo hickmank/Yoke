@@ -12,6 +12,14 @@ which adds the leading `B`). A dataset returns the same tuple **without** `B`.
 against the source. If you rename or change a datastep, update this table in
 the same change.
 
+The contract names are shared with the config registry
+(`CONTRACTS` in `src/yoke/config/registry.py`), which uses them to check that
+a config's dataset, model, loss, and epoch function fit together
+(`yoke-config validate`). `tests/config/test_registry.py` checks that the two
+agree: the same contract names, and each registered epoch function's
+datasteps listed here under its contract. A new contract is added in both
+places, under the same name.
+
 ## Contract table
 
 One row per public datastep. `tuple` is exactly what the function unpacks

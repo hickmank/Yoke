@@ -10,8 +10,11 @@ to 3 digits). Treat all of it as **read-only**.
 | --- | --- | --- |
 | `<train_script>`, other `cp_files.txt` entries | `yoke-start-study` | the code this study runs (the study's own copy; edits to the harness dir don't affect it) |
 | `training_input.tmpl`, `training_slurm.tmpl` | `yoke-start-study` | continuation templates, CSV keys already filled in |
+| `studyNNN_config.yaml` | `yoke-start-study` (config harness) | the study's config: `training_config.yaml` with the CSV row's dotted columns applied |
 | `studyNNN_START.input`, `studyNNN_START.slurm` | `yoke-start-study` | first cycle's argument file and job script |
 | `studyNNN_epoch0001.out` / `.err` | SLURM, cycle 1 | stdout and stderr of the first job (names from `#SBATCH --output/--error`, using `<epochIDX>`) |
+| `resolved_config.yaml`, `resolved_config.sha256` | `yoke-train`, first cycle (config harness) | the config that ran, every default filled in, with the Yoke version and git commit in its header; and its hash, which each continuation cycle checks |
+| `filelists/<split>_<member>.txt` | `yoke-train` (config harness) | filelists for inline `{series: [...]}` lists |
 | `training_studyNNN_epochEEEE.csv` | epoch function, rank 0 | training records: `epoch, batch, loss[, dataset]`, one row per sample |
 | `validation_studyNNN_epochEEEE.csv` | epoch function, rank 0 | validation records, written every `TRAIN_PER_VAL` epochs |
 | `studyNNN_modelState_epochEEEE.pth` | `HarnessTrainer.finalize` | checkpoint at the end of a cycle (`EEEE` = last epoch of the cycle) |
@@ -27,7 +30,12 @@ Notes:
   `training_input.tmpl` for the actual names.
 - The first cycle's records all go into the `epoch0001` files (the START
   input already has `<epochIDX>` replaced). Later cycles write one file per
-  epoch.
+  epoch. Config harnesses (`yoke-train`) write one file per epoch from the
+  first cycle on.
+- A config harness has no train script in the study directory: its SLURM
+  script runs `python -u -m yoke.cli.train @<input>`, and its checkpoints'
+  `extra_state` also holds `yoke_config` and `yoke_config_sha256`, the
+  config that wrote them.
 - Rows have no header, except the training records of `train_DDP_array_epoch`
   and `train_lsc_policy_epoch` (`epoch,batch,loss`, repeated once per epoch,
   so a first-cycle file has several). `yoke.plots.loss_curves.load_record_csv`

@@ -29,6 +29,10 @@ Load when the procedure says to:
 ### 1. Orient
 
 - Ask which Python environment has Yoke installed.
+- Run `yoke-config catalog --kind dataset` (read-only). These datasets can
+  be named in a config with no new code. If one reads the data as needed,
+  stop here: write the Dataset card with its `registry:` name and `config:`
+  fragment, and hand off.
 - List `src/yoke/datasets/` and skim the module docstrings. Ask what the
   data is and what it will be used for, in a sentence or two.
 - If an existing dataset is close, say which and why, and ask whether to
@@ -110,7 +114,12 @@ Write a `## Design` section in the notes file:
 
 - Module and class name. Subclass or new class.
 - Constructor signature (every argument with type and default; mark path
-  arguments).
+  arguments). For the config route every argument must be **YAML-friendly**:
+  a scalar, string, path string, or list (lists stand in for tuples). An
+  argument that is not (an array, a callable, a slice) needs an adapter in
+  the registry, or makes the dataset "script only in v1". A filelist argument
+  should take a path to a text file of prefixes, so configs can also give it
+  inline as `{series: [...]}`.
 - The `__getitem__` tuple with shapes and dtypes, and its contract row.
 - `__len__` behaviour, RNG, retry or failure behaviour.
 - Reader library, and any new dependency (needs approval).
@@ -127,6 +136,13 @@ Show the design to the user and **wait for approval**.
   quotes, and comments explaining non-obvious choices.
 - Write `tests/datasets/test_<module>.py` following
   `dataset_test_patterns.md`, with synthetic files in the same format.
+- **Register it** in `src/yoke/config/registry.py`, in the same change: an
+  `Entry("dataset", ...)` with its `contract` (the row name in
+  `batch_contracts.md`), `filelist_args`, `path_args`, `frame_files` (for
+  per-sample files), `adapters`, and `constraints` such as "batch size must
+  be 1" (see `batch_size_one` there). Remove it from `UNREGISTERED` if it
+  was listed. `docs/source/config_driven_harness.rst` ("Adding a component")
+  describes the fields.
 - New filelists, if approved, go in `applications/filelists/`. Write any
   helper script for them outside `src/yoke`, and show it before running it.
 
@@ -135,6 +151,11 @@ Show the design to the user and **wait for approval**.
 - `pytest -Werror tests/datasets/test_<module>.py`
 - `ruff check`, `ruff check --preview`, and `ruff format --check --diff` on
   the new files.
+- `pytest -Werror tests/config/test_registry.py` (the entry imports, its
+  arguments exist, and no public dataset is missing from the registry).
+- `yoke-config catalog --name <ClassName>`, and `yoke-config validate` on a
+  minimal config that uses the dataset with a registered model, loss, and
+  epoch function of the same contract.
 - With the user's OK: build the dataset on the real sample files, load one or
   two items, and print shapes, dtypes, and min/max per channel. This is a data
   read only, not training.
@@ -143,7 +164,7 @@ Show the design to the user and **wait for approval**.
 ### 10. Hand off
 
 - Write the **Dataset card** (`skills/shared/cards.md`) in the notes file and
-  show it.
+  show it, including the `registry:` name and the `config:` fragment.
 - If there is a progress file (`yoke-train-my-data`), update it and return
   there. The next stages are usually `yoke-model` and `yoke-new-loss`.
 - Otherwise: if the contract is `NEW`, offer `yoke-new-training-step`. If not,

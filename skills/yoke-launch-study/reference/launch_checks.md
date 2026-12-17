@@ -7,12 +7,14 @@ command before running it. Stop and report at the first failure. Do not work
 around it silently.
 
 `<python>` is the interpreter the user named. `<harness>` is
-`applications/harnesses/<name>`.
+`applications/harnesses/<name>`. A **config harness** (one with a
+`training_config.yaml`) differs in checks 2–4; each says how.
 
 ## 1. Environment
 
 ```bash
 <python> -c "import yoke, torch; print(yoke.__file__, torch.__version__)"
+<python> -c "import yoke.config"          # config harnesses
 command -v yoke-start-study yoke-plot-loss
 ```
 
@@ -35,10 +37,26 @@ yoke-start-study --csv <smoke.csv> --rundir $T --cpFile cp_files.txt \
 grep -nE "<[A-Za-z_]+>" $T/study_*/study*_START.*    # must print nothing
 ```
 
+Config harness: `yoke-start-study` also renders and validates every row's
+`study###_config.yaml` before creating anything, and stops with the errors
+of each failing study (see the `ConfigError` codes in check 4).
+
 ## 3. Data and filelists exist
 
-Read the paths from a rendered `$T/study_001/study001_START.input`. For each
-directory or file argument:
+Config harness: one command checks the data paths, the filelists, the first
+three entries of each filelist against the data files, and the pretrained
+checkpoint (it reads only the checkpoint's metadata). It is bounded, and never
+lists a directory:
+
+```bash
+yoke-config validate $T/study_001/study001_config.yaml --check-paths --json
+```
+
+Run it for each study whose data differ. Errors with code `path_not_found`
+name the missing path.
+
+Script harness: read the paths from a rendered
+`$T/study_001/study001_START.input`. For each directory or file argument:
 
 ```bash
 test -d <dir> && echo ok || echo MISSING
@@ -54,7 +72,8 @@ scan whole directories on shared file systems.
 ## 4. Preflight (one CPU forward pass)
 
 1. Report the parameter count first. Build the model on the CPU from the
-   parsed args, or take it from the Model card. For more than about 500M
+   parsed args, or take it from the Model card. Config harness:
+   `yoke-config inspect-model $T/study_001/study001_config.yaml`. For more than about 500M
    parameters, warn that a CPU forward pass may take minutes and several GB,
    and ask before going on.
 2. Ask where to run it:
@@ -71,7 +90,13 @@ scan whole directories on shared file systems.
    ```bash
    cd $T/study_001
    <python> <train_script> @study001_START.input --preflight
+   # config harness:
+   <python> -m yoke.cli.train @study001_START.input --preflight
    ```
+
+   Both print the same report. `yoke.cli.train` also validates first and
+   writes nothing into the study directory (add `--preflight-report
+   <file>.json` for a JSON copy outside it).
 
 4. Read the report:
    - `batch:` shapes and dtypes match the Dataset card;
@@ -90,10 +115,25 @@ scan whole directories on shared file systems.
    | `Preflight loss is not finite` | NaNs in the data, `eps`, normalization | `yoke-new-dataset` (NaN handling) |
    | `Unsupported dataset` | wrong `dataset` tag in `epoch_kwargs` | harness script |
 
+   A config harness stops before any of these with **config errors**: one
+   line per error, then `YOKE_CONFIG_ERRORS <json>`, exit status 2. Each has a
+   `path`, a `code`, and a `hint`:
+
+   | Code | Meaning | Go to |
+   | --- | --- | --- |
+   | `parse` | unreadable YAML, bad `--set` or CSV cell | the config or study CSV |
+   | `unknown_key` | a config key, or a dotted column, that does not exist | the config or study CSV (see the hint) |
+   | `unknown_name` | a component name that is not registered | `yoke-config catalog`; or the skill that adds the component |
+   | `unknown_arg`, `missing`, `type` | constructor arguments | the config (the hint names the allowed ones) |
+   | `incompatible` | dataset, model, loss, or epoch function do not fit | the hint names what fits; `yoke-new-loss`, `yoke-model`, or `yoke-new-training-step` |
+   | `constraint` | a value breaks a rule (batch size, head dims, ...) | the config (the hint gives the value that fits) |
+   | `path_not_found` | data, filelist, or checkpoint missing | check 3 |
+
 ## 5. Budget
 
 GPU hours ≈ Σ over CSV rows of
-`KNODES × NGPUS × wall time per cycle × ceil(total_epochs / cycle_epochs)`.
+`KNODES × NGPUS × wall time per cycle × ceil(total_epochs / cycle_epochs)`
+(config harness: `training.epochs.total` and `training.epochs.cycle`).
 
 CPU mode (`device_type="cpu"`, one node per job): node hours ≈ Σ over CSV rows
 of `wall time per cycle × ceil(total_epochs / cycle_epochs)`. On partitions that

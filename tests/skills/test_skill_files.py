@@ -19,6 +19,12 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 SKILLS_DIR = REPO_ROOT / "skills"
 CLAUDE_SKILLS_DIR = REPO_ROOT / ".claude" / "skills"
 CONTRACTS_FILE = SKILLS_DIR / "shared" / "batch_contracts.md"
+# Catalogs whose Summary tables have a Config column checked against the
+# config registry (src/yoke/config/registry.py), by registry kind.
+CATALOGS = {
+    "model": SKILLS_DIR / "yoke-model" / "reference" / "model_catalog.md",
+    "loss": SKILLS_DIR / "yoke-new-loss" / "reference" / "loss_catalog.md",
+}
 MACHINES_DIR = SKILLS_DIR / "yoke-slurm-template" / "machines"
 
 # Skills the plans (dev_plans/agent_skills_*.md) commit to.
@@ -103,7 +109,7 @@ def _parse_frontmatter(path: Path) -> dict[str, str]:
     """Parse the simple ``key: value`` YAML frontmatter of a ``SKILL.md``.
 
     Only single-line ``key: value`` pairs are supported, which is all the skills
-    use. This avoids depending on PyYAML, which Yoke does not declare.
+    use, so a full YAML parser is not needed.
 
     Args:
         path (Path): ``SKILL.md`` file.
@@ -314,6 +320,54 @@ def test_all_public_datasteps_listed() -> None:
             if f"{module.__name__}.{name}" not in listed:
                 unlisted.append(f"{module.__name__}.{name}")
     assert not unlisted, f"Datasteps missing from batch_contracts.md: {unlisted}"
+
+
+# ---------------------------------------------------------------------------
+# Catalogs and the config registry
+# ---------------------------------------------------------------------------
+def _catalog_rows(path: Path) -> list[tuple[str, str]]:
+    """Return ``(dotted name, Config column)`` rows of a catalog's Summary table.
+
+    Args:
+        path (Path): ``model_catalog.md`` or ``loss_catalog.md``.
+
+    Returns:
+        list[tuple[str, str]]: One pair per table row naming a component.
+    """
+    block = path.read_text().split("## Summary", 1)[1].split("\n## ", 1)[0]
+    rows = []
+    for line in block.splitlines():
+        if not line.startswith("| `"):
+            continue
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        rows.append((cells[0].strip("`"), cells[-1]))
+    return rows
+
+
+@pytest.mark.parametrize("kind", sorted(CATALOGS))
+def test_catalog_matches_registry(kind: str) -> None:
+    """Catalog rows agree with the config registry, in both directions.
+
+    A ``config-ready`` row must be registered, a ``script only in v1`` row must
+    have an ``UNREGISTERED`` reason, and every registered component of the
+    kind must appear in its catalog.
+    """
+    from yoke.config import registry
+
+    registered = {e.target.replace(":", ".") for e in registry.REGISTRY[kind].values()}
+    rows = _catalog_rows(CATALOGS[kind])
+    assert rows, f"No Summary rows parsed from {CATALOGS[kind]}"
+    wrong = []
+    for name, column in rows:
+        if column == "config-ready" and name not in registered:
+            wrong.append(f"{name}: config-ready but not registered")
+        elif column == "script only in v1" and name not in registry.UNREGISTERED:
+            wrong.append(f"{name}: script only, but no UNREGISTERED reason")
+        elif column not in ("config-ready", "script only in v1"):
+            wrong.append(f"{name}: unknown Config value {column!r}")
+    missing = sorted(registered - {name for name, _ in rows})
+    assert not wrong, wrong
+    assert not missing, f"Registered but missing from the catalog: {missing}"
 
 
 # ---------------------------------------------------------------------------

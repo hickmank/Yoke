@@ -29,7 +29,8 @@ There are two kinds of placeholder below. Keep them apart:
 Required tokens: `<studyIDX>`, `<epochIDX>`, `<KNODES>`, `<NGPUS>`,
 `<train_script>`, `<INPUTFILE>`. Optional: `<allocation>` (recommended: it
 keeps account names out of the template, so a changed allocation means
-editing only the CSV).
+editing only the CSV). A config harness has no `<train_script>`; see
+"Config harnesses" below.
 
 ## Training template
 
@@ -104,19 +105,43 @@ Fill-in rules:
 - If the user prefers a fixed account, replace `<allocation>` with it and
   note in the slurm card that the CSV needs no `allocation` column.
 - The wall time must not exceed the partition's `MaxTime` or the QOS
-  `maxwall`. It should fit the harness's `--cycle_epochs` (one job runs one
-  cycle, then resubmits itself).
+  `maxwall`. It should fit the harness's `--cycle_epochs`, or
+  `training.epochs.cycle` for a config harness (one job runs one cycle, then
+  resubmits itself).
+
+## Config harnesses
+
+A harness with a `training_config.yaml` has no train script. Everything above
+is the same except the launch line, which runs `yoke-train` as a module (it
+keeps `-u`, uses the interpreter the activation line selects, and does not
+depend on `PATH` under `srun`):
+
+```bash
+# GPU (one rank per GPU):
+srun python -u -m yoke.cli.train @<INPUTFILE>
+# CPU-only (one process):
+python -u -m yoke.cli.train @<INPUTFILE>
+```
+
+There is no `<train_script>` token and no `train_script` CSV column. The
+device mode is the config's `execution.device_type` (`cuda` or `cpu`), and
+must agree with the template: `cpu` needs the single-task template below.
+Examples: `applications/harnesses/ch_ldrViT_lsc_cyl_cfg/training_slurm.tmpl`
+(GPU) and `applications/harnesses/ro_tpbf_mlp_cfg/training_slurm.tmpl`
+(CPU).
 
 ## CPU-only training template (`device_type="cpu"`)
 
 For CPU-only partitions, or small models. The harness must construct
-`HarnessTrainer(..., device_type="cpu")`, which runs **one process** and
+`HarnessTrainer(..., device_type="cpu")` (a config harness:
+`execution.device_type: cpu`), which runs **one process** and
 raises `RuntimeError` if `SLURM_NTASKS > 1`. So the job asks for one node and
 one task, uses the node's cores as threads, and starts Python directly. There
 are no GPU, rendezvous, or NCCL lines.
 
-Required tokens: `<studyIDX>`, `<epochIDX>`, `<train_script>`,
-`<INPUTFILE>`. Optional: `<allocation>`. No `<KNODES>`/`<NGPUS>`.
+Required tokens: `<studyIDX>`, `<epochIDX>`, `<train_script>` (script
+harness only), `<INPUTFILE>`. Optional: `<allocation>`. No
+`<KNODES>`/`<NGPUS>`.
 
 ```bash
 #!/bin/bash

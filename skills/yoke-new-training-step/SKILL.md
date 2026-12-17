@@ -29,7 +29,9 @@ Load when implementing tests:
 - Ask which Python environment has Yoke installed.
 - Find the closest existing pair in `batch_contracts.md`. Open its source,
   then tell the user which it is and exactly how the new case differs (tuple,
-  model call, loss shape, records).
+  model call, loss shape, records). `yoke-config catalog --kind epoch_fn`
+  lists the registered epoch functions, each with the contract, model
+  family, and loss shapes it consumes.
 - Confirm that a new step is really needed. If a small change to the
   dataset's output would fit an existing contract, say so and let the user
   choose.
@@ -81,6 +83,8 @@ Write in the notes file:
   format.
 - Changes to `DATASTEP_FN` and `__all__`, if any.
 - New rows for `skills/shared/batch_contracts.md`.
+- The registry entry (step 4): the contract name, model family, accepted
+  loss shapes, and EMA and gradient-clip support.
 - The test plan (from `training_step_test_patterns.md`) and verification
   commands.
 
@@ -95,9 +99,19 @@ Show it and **wait for approval**.
 - Tests under `tests/utils/training/datastep/` and
   `tests/utils/training/epoch/`, following
   `training_step_test_patterns.md`.
-- Add the new rows to the table in `skills/shared/batch_contracts.md`
-  (between the `contracts:begin`/`contracts:end` markers) and a short
-  section under "Contracts in detail".
+- A new contract is **three edits that must agree**, made together:
+  1. the datasteps and their `DATASTEP_FN` entry (if tag-selected);
+  2. the table rows in `skills/shared/batch_contracts.md` (between the
+     `contracts:begin`/`contracts:end` markers) and a short section under
+     "Contracts in detail";
+  3. `src/yoke/config/registry.py`: the contract in `CONTRACTS`, under
+     **the same name** as in the table (`NEW` contracts get their final name
+     now), and the epoch function's `Entry("epoch_fn", ...)`. For a new
+     `DATASTEP_FN` tag, add a `Variant` to `train_DDP_loderunner_epoch`'s
+     entry instead. Declare `loss_shapes`, the arguments the trainer
+     `supplied`, and `supports_ema` / `supports_grad_clip`, so a config with
+     `training.ema` or `training.grad_clip` is rejected if the step ignores
+     them.
 
 ### 5. Verify
 
@@ -105,6 +119,11 @@ Show it and **wait for approval**.
   catch regressions in shared tables).
 - `pytest -Werror tests/skills` (checks the contract table against the new
   code).
+- `pytest -Werror tests/config/test_registry.py` (the registry's contracts
+  agree with the table, every `DATASTEP_FN` tag is a variant, and every DDP
+  epoch function is registered or listed in `UNREGISTERED`).
+- `yoke-config catalog --name <epoch function>`, and `yoke-config validate`
+  on a minimal config using it.
 - `ruff check`, `ruff check --preview`, `ruff format --check --diff` on the
   changed files.
 - Report results honestly. Say that this checks the logic only: no
@@ -112,6 +131,6 @@ Show it and **wait for approval**.
 
 ### 6. Hand off
 
-Write the **Step card** (`skills/shared/cards.md`) in the notes file, show
-it, and update the progress file if there is one. Then return to the
+Write the **Step card** (`skills/shared/cards.md`) in the notes file, with
+the `registry:` name (and variant) and the `config:` fragment, show it, and update the progress file if there is one. Then return to the
 calling skill, or offer `yoke-new-harness`.

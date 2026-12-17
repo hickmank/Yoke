@@ -11,15 +11,21 @@ checked by running each loss on random tensors (2026-11-11).
 
 ## Summary
 
-| Loss | `reduction` | Output shape | Datasteps that accept it |
-| --- | --- | --- | --- |
-| `torch.nn.MSELoss` | `"none"` | `(B, C, H, W)` (elementwise) | loderunner 1-step / cylex / `pli_2frame`, array, diffusion |
-| `torch.nn.L1Loss` | `"none"` | `(B, C, H, W)` (elementwise) | as MSE |
-| `yoke.losses.lp_loss.LpLoss` | `"none"` | `(B, C)` (per channel) | `pli_2frame_lp`, 2-frame varchan, array |
-| `yoke.losses.lp_loss.LpLoss` | `"channel_mean"` | `(B,)` (per sample) | array (records it as is) |
-| `yoke.losses.NormMSE.NormalizedMSELoss` | `"none"` | `(B, C, H, W)` (elementwise) | as MSE |
-| `yoke.losses.masked_loss.MaskedLossMultiplicative` | of the wrapped loss | same as the wrapped loss | as the wrapped loss |
-| `yoke.losses.masked_loss.CroppedLoss2D` | of the wrapped loss | wrapped loss on the cropped `(h, w)` | as the wrapped loss |
+The **Config** column says whether a config can name the loss
+(`yoke-config catalog --kind loss`) or only a train script can use it in v1;
+`src/yoke/config/registry.py` lists the reason for each script-only loss.
+`tests/skills/test_skill_files.py` checks this column against the registry.
+
+| Loss | `reduction` | Output shape | Datasteps that accept it | Config |
+| --- | --- | --- | --- | --- |
+| `torch.nn.MSELoss` | `"none"` | `(B, C, H, W)` (elementwise) | loderunner 1-step / cylex / `pli_2frame`, array, diffusion | config-ready |
+| `torch.nn.L1Loss` | `"none"` | `(B, C, H, W)` (elementwise) | as MSE | config-ready |
+| `yoke.losses.lp_loss.LpLoss` | `"none"` | `(B, C)` (per channel) | `pli_2frame_lp`, 2-frame varchan, array | config-ready |
+| `yoke.losses.lp_loss.LpLoss` | `"channel_mean"` | `(B,)` (per sample) | none: the array datasteps collapse `(B,)` to one value per batch (use a `(B, 1)` loss) | config-ready |
+| `yoke.losses.lp_loss.VectorLpLoss` | `"none"` | `(B, 1)` for `(B, N)` vectors | array (vector targets), lsc reward | config-ready |
+| `yoke.losses.NormMSE.NormalizedMSELoss` | `"none"` | `(B, C, H, W)` (elementwise) | as MSE | script only in v1 |
+| `yoke.losses.masked_loss.MaskedLossMultiplicative` | of the wrapped loss | same as the wrapped loss | as the wrapped loss | script only in v1 |
+| `yoke.losses.masked_loss.CroppedLoss2D` | of the wrapped loss | wrapped loss on the cropped `(h, w)` | as the wrapped loss | script only in v1 |
 
 Reductions to scalars (`"mean"`, `"sum"`) **cannot** be used with any Yoke
 training step: the array datasteps raise `ValueError` on a scalar, and the
@@ -36,8 +42,10 @@ The default `HarnessTrainer` loss is
 - **Per-channel** loss `(B, C)` (`pli_2frame_lp`, varchan): it records
   `.mean(dim=1)` and backpropagates `.mean()`. Each channel counts equally,
   whatever its scale.
-- **Array** datasteps accept any non-scalar shape. They record the mean over
-  all non-batch dimensions.
+- **Array** datasteps accept any shape with at least one non-batch
+  dimension. They record the mean over the non-batch dimensions. A `(B,)`
+  loss has none, so the mean collapses to one value per batch and the
+  per-sample record is wrong; use a `(B, 1)` loss such as `VectorLpLoss`.
 - **lsc reward**: the loss must already be per sample, `(B, 1)`.
 
 ## Losses in detail
@@ -107,7 +115,18 @@ CroppedLoss2D(loss_fxn: Callable, crop: Iterable)   # crop = (top, left, height,
 
 ## Wiring a loss into a harness
 
-`HarnessTrainer` takes `loss_builder`, a callable with **no arguments** that
+In a config harness the loss is a `loss:` block, and the validator checks its
+output shape against the epoch function:
+
+```yaml
+loss:
+  name: LpLoss
+  args: {d: 2, p: 2, method: abs, eps: 1.0e-4, reduction: none}
+```
+
+Loss settings a study sweeps become dotted CSV columns (`loss.args.eps`).
+
+Script route: `HarnessTrainer` takes `loss_builder`, a callable with **no arguments** that
 returns the loss. Pass arguments with `functools.partial` or a small
 function:
 
@@ -130,5 +149,5 @@ def build_loss() -> nn.Module:
 - Tensors a loss needs (masks, weights) must be **registered buffers**
   (`self.register_buffer("weight", w)`), not plain attributes, so the trainer's
   `.to(device)` moves them.
-- Loss settings that vary per study become CLI flags of the train script, and
-  `<KEY>` columns in the study CSV if they are swept.
+- Script route: loss settings that vary per study become CLI flags of the
+  train script, and `<KEY>` columns in the study CSV if they are swept.

@@ -39,8 +39,14 @@ Load when saving a profile:
   (`sinfo -o "%P %G"`). If the partition the user will train on has no GPUs
   (GRES `(null)`), write the **CPU-only template** from
   `slurm_template_skeleton.md`. It is for harnesses with
-  `HarnessTrainer(..., device_type="cpu")`; confirm the harness uses that
-  mode.
+  `HarnessTrainer(..., device_type="cpu")`, or, for a config harness,
+  `execution.device_type: cpu` in `training_config.yaml`; confirm the
+  harness uses that mode.
+- **Config harness or script harness?** A harness with a
+  `training_config.yaml` has no train script: its template launches
+  `python -u -m yoke.cli.train @<INPUTFILE>` (with `srun` in front for
+  multi-GPU) and has no `<train_script>` token. See the config-harness
+  launch line in `slurm_template_skeleton.md`.
 - **SLURM not available** (for example a laptop): say so and offer:
   1. if the user names the target machine and
      `skills/yoke-slurm-template/machines/<cluster>.md` exists, build the
@@ -78,8 +84,11 @@ ask, in one or two rounds:
 - Account: keep `<allocation>` as a study-CSV column (recommended), or fix
   one account in the template.
 - QOS, if needed.
-- Wall time per job. One job runs `--cycle_epochs` epochs, then resubmits
-  itself. Check it against the partition `MaxTime` and QOS `maxwall`.
+- Wall time per job. One job runs `--cycle_epochs` epochs (a config
+  harness: `training.epochs.cycle`, which defaults to `training.epochs.total`,
+  so the whole run in one job), then resubmits itself. Check it against the
+  partition `MaxTime` and QOS `maxwall`, and suggest a smaller `cycle` if one
+  cycle would not fit.
 - GPU template only: GPUs per node (default: all on the node; this becomes
   the CSV `NGPUS`), typical node counts (CSV `KNODES`), memory per GPU,
   binding flags, and `NCCL_SOCKET_IFNAME` (from the profile, or ask; see
@@ -109,9 +118,9 @@ design notes (`dev_plans/<harness>_slurm.md`, or the harness's notes file).
   - no `@@...@@` fill-in markers remain;
   - the required tokens `<studyIDX>`, `<epochIDX>`, `<KNODES>`, `<NGPUS>`,
     `<train_script>`, `<INPUTFILE>` are present (and `<allocation>` if
-    chosen); a CPU-only template needs no `<KNODES>`/`<NGPUS>` and must not
-    contain `--gpus-per-node` or a multi-task `srun`; the evaluation template
-    has no `<epochIDX>`;
+    chosen); a config harness has no `<train_script>`; a CPU-only template
+    needs no `<KNODES>`/`<NGPUS>` and must not contain `--gpus-per-node` or a
+    multi-task `srun`; the evaluation template has no `<epochIDX>`;
   - bash syntax on a token-substituted copy:
     `sed -E 's/<[A-Za-z_]+>/X/g' training_slurm.tmpl > /tmp/x.sh && bash -n /tmp/x.sh`.
 - The full render check is `yoke-start-study --dryrun`, done by
@@ -136,7 +145,8 @@ writing**. Never write credentials or personal paths.
 Write the **Slurm card** (`skills/shared/cards.md`): machine, device mode
 (`cuda` or `cpu`), template paths,
 partition/QOS, wall time, the CSV keys the template needs (`KNODES`, `NGPUS`,
-`train_script`, and `allocation` if used), env lines, and what is **not
+`train_script` for a script harness, and `allocation` if used), the launch
+line, env lines, and what is **not
 verified**. A real job is the only full test of the NCCL interface (GPU
 mode), thread performance (CPU mode),
 binding flags, and environment, and this skill does not submit one. Return

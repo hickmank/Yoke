@@ -29,6 +29,35 @@ Read with
   production one, as `ch_ldrViT_lsc_cyl/ldrViT_2frame_lsc_cyl_smoke.csv`
   does, with `#` comment lines explaining each row.
 
+## Dotted columns (config harnesses)
+
+In a harness with `training_config.yaml`, a column whose name contains a `.`
+is a **config override**: `model.args.embed_dim` sets that path in the
+study's config, exactly like `yoke-train --set model.args.embed_dim=<cell>`.
+`HarnessStudy` writes each row's config to
+`runs/study_NNN/studyNNN_config.yaml`. Rules:
+
+- Cells are read as **YAML values** from the raw text: `512` (int), `5e-5`
+  (float), `true` (bool), `null`, `abc` (string). A list needs a quoted flow
+  list: `"[density, energy]"`, `"[64, 64]"`. Integer path segments index
+  lists: `data.train.mixture.0.weight`.
+- An **empty cell is an error** (it is not `nan`). Move a setting that not
+  every study gives into `training_config.yaml`.
+- The column's **parent path must exist** in the base config, with defaults
+  filled. The leaf may be new (`model.init.pretrained` under `init: {}`);
+  normal validation then checks it, so a misspelled leaf fails with a
+  did-you-mean hint.
+- There is no expression language. Values that must agree are separate
+  columns set together (for example `model.args.embed_dim` and
+  `model.args.attention_head_dim`, or `training.optimizer.args.lr` and
+  `training.scheduler.args.anchor_lr`); the validator checks the registered
+  constraints.
+- Submission-template keys (`KNODES`, `NGPUS`, `allocation`) never contain a
+  dot, and still fill `<KEY>` tokens. There is no `train_script` column.
+- `yoke-start-study` renders and validates **every** row's config before it
+  creates any study directory. One bad row stops the launch, with each
+  failing study's errors printed, including under `--dryrun`.
+
 ## Value formatting (`yoke.helpers.strings.replace_keys`)
 
 | Key or type | Rendered as |
@@ -81,6 +110,24 @@ value on the next; a list flag is followed by one value per line).
 - Every flag must exist in the train script's parser. The `@`-file is parsed
   by argparse, so a typo is an error at job start.
 
+## Config harness `training_input.tmpl`
+
+A config harness's input template holds only the run identity:
+
+```text
+--studyIDX
+<studyIDX>
+--config
+study<studyIDX>_config.yaml
+# <<optional:CONTINUATION>>
+--continuation
+--checkpoint
+<CHECKPOINT>
+# <<end>>
+```
+
+Continuation works as below, unchanged.
+
 ## Submission template
 
 `training_slurm.tmpl` (made by `yoke-slurm-template`) or `training_shell.tmpl`.
@@ -89,6 +136,10 @@ Plain `<KEY>` substitution, no optional blocks. Required tokens:
 and `<NGPUS>` for a GPU SLURM template. A CPU-mode SLURM template
 (`device_type="cpu"`) needs only the first four (and `<allocation>`, if
 used).
+
+For a config harness there is no `<train_script>` token: the template runs
+`python -u -m yoke.cli.train @<INPUTFILE>` (`srun python -u -m
+yoke.cli.train @<INPUTFILE>` for multi-GPU).
 
 For `shell` submission, the script is run with `source`. Its job is to run
 `python <train_script> @<INPUTFILE>` (see
@@ -104,20 +155,22 @@ the type given to `yoke-start-study`. Studies created before this was added
 
 For each CSV row, in `runs/study_NNN/`:
 
-1. Copy every line of `cp_files.txt` (paths relative to the harness dir)
+1. Config harness only: render and validate the row's config, and write it
+   as `studyNNN_config.yaml` (see "Dotted columns").
+2. Copy every line of `cp_files.txt` (paths relative to the harness dir)
    into the study dir. The train script and any evaluator script must be
    listed.
-2. Write the **continuation templates** `training_input.tmpl` and the
+3. Write the **continuation templates** `training_input.tmpl` and the
    submission template, with CSV keys substituted. `<epochIDX>`,
    `<INPUTFILE>`, and `<CHECKPOINT>` are left as is, and the CONTINUATION
    block is kept.
-3. If evaluation is configured, write `evaluation_input.tmpl` and the
+4. If evaluation is configured, write `evaluation_input.tmpl` and the
    evaluation submission template, with `<CHECKPOINT>`, `<INPUTFILE>`,
    `<STEM>`, and `<epochIDX>` left as is.
-4. Write the first-launch files `studyNNN_START.input` and
+5. Write the first-launch files `studyNNN_START.input` and
    `studyNNN_START.<slurm|sh>`, with `epochIDX=0001` and
    `INPUTFILE=studyNNN_START.input`, and the CONTINUATION block dropped.
-5. Submit (`cd study_NNN; sbatch|source studyNNN_START.<ext>`), or with
+6. Submit (`cd study_NNN; sbatch|source studyNNN_START.<ext>`), or with
    `--dryrun` print `[DRY RUN] Would execute: ...` instead. Files are
    written either way.
 
