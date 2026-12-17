@@ -1,8 +1,8 @@
 # Plan: Config-Driven Harnesses
 
 Started 2026-12-16 on branch `config_driven_harness`. Status: **D1-D8 accepted
-2026-12-16 (all as recommended); implementation approved 2026-12-17. Phases 1
-and 2 done** (see §10 for progress and the small choices made while implementing). The
+2026-12-16 (all as recommended); implementation approved 2026-12-17. Phases
+1-3 done** (see §10 for progress and the small choices made while implementing). The
 pre-work fixes in §8 are done. Supersedes the rough idea in
 `dev_plans/config_driven_harness_idea.md` (written 2026-11-10). That file can be
 deleted once this plan is approved, but only together with repointing
@@ -490,7 +490,10 @@ version. Each conversion is a **new sibling directory**. *(Decision D8.)*
     points at it.
 14. `ro_tpbf_mlp_cfg/`: tabular user data, `TabularCSV_DataSet`, `SwiGLU_mlp`,
     `VectorLpLoss`, array epoch, CPU. This is the closest existing case to "train
-    on the user's own CSV". *(Decision D5.)*
+    on the user's own CSV". *(Decision D5.)* The config points at the
+    original table, `../ro_tpbf_mlp/tpbf_training_set_261105.csv`, rather than
+    copying it or moving it to a shared data directory: Yoke should not house a
+    data directory (decided 2026-12-17).
 15. Equivalence checks, old script against config, on the same inputs:
     - identical `model_args` and parameter count;
     - optimizer hyperparameters;
@@ -800,3 +803,73 @@ Small choices made while implementing:
 - `--check-paths` (§3.4 item 6) moves to Phase 3, together with the
   `yoke-config validate` command that exposes it.
 - The model-catalog completeness check stays in Phase 6 (item 26), as planned.
+
+### Phase 3 (done 2026-12-17)
+
+Files:
+
+- new `src/yoke/config/build.py`, `src/yoke/cli/train.py` (`yoke-train`), and
+  `src/yoke/cli/config.py` (`yoke-config`);
+- `validate.py` gains `check_paths` and the checkpoint helpers; `registry.py`
+  gains dataset path metadata;
+- `pyproject.toml` gains the two console scripts;
+- new tests `tests/config/{synthetic,test_build}.py` and
+  `tests/cli/{test_train,test_config}.py`.
+
+Results: 41 new tests, and the full suite passed (1214) with `-Werror`.
+`ruff check` (also with `--preview`) and `ruff format --check` are clean on
+`src` and `tests`. Coverage of `yoke.config` and the two CLIs is 98%.
+
+All test data is synthetic (decided 2026-12-17):
+
+- a seeded random table written to `tmp_path`;
+- empty files with NPZ names, for the path checks;
+- minimal checkpoints holding only `model_class` and `model_args`.
+
+The CLI tests run real CPU training: a full run, and a two-cycle continuation
+chain launched from the rendered restart `@`-file, with `os.system` replaced so
+that nothing is submitted.
+
+Small choices made while implementing:
+
+- **Path checks run at job start.** `yoke-train` validates with
+  `check_paths=True` (bounded, as in §3.4), so missing data stops a job before
+  any torch setup. `yoke-config validate` checks paths only with
+  `--check-paths`.
+- **Frame-file probes.** All registered NPZ datasets name frames
+  `<prefix>_pvi_idx<NNNNN>.npz`. A prefix passes if any of indices 0-9 exists,
+  because subsampled data need not have index 0. At most 3 prefixes per filelist
+  and 10 probes each are checked, and no directory is ever listed.
+- **New constraint.** The `LSC_rho2rho_*` datasets join `LSC_NPZ_DIR` and file
+  names as strings, so the registry now requires a trailing `/`.
+- **Explicit `model.args` plus a pretrained checkpoint** are compared with
+  missing keys filled from signature defaults, because script-written
+  checkpoints hold only the keys the script set. The checkpoint's args are then
+  used, so the saved `model_args` stay as trained.
+- **On continuation, model args come from the continuation checkpoint.** Every
+  checkpoint in a chain then records the same architecture.
+- **Provenance:**
+  - the yoke version and git commit are comment lines at the top of
+    `resolved_config.yaml` (no extra file);
+  - the hash is checked only on `--continuation`, and a fresh start overwrites
+    it;
+  - checkpoint `extra_state` gains `yoke_config` and `yoke_config_sha256`.
+- **Record filenames** default to `./training_study<IDX>_epoch<epochIDX>.csv`
+  with a literal `<epochIDX>`. The epoch function fills it in, so each epoch gets
+  its own file, including in the first cycle. Script harnesses render `0001` at
+  first launch instead.
+- **Exit codes and error output:**
+  - `yoke-train` exits 2 on config errors. It prints one line per error and
+    then `YOKE_CONFIG_ERRORS <json>` on stderr.
+  - `yoke-config` exits 1 on config errors.
+  - A failed preflight still writes `{"passed": false, "error": ...}` to
+    `--preflight-report`, then re-raises.
+- **Console scripts are not yet installed.** The new entry points appear in
+  `.venv/bin` only after reinstalling the editable package
+  (`flit install --symlink`), which was not done. `python -m yoke.cli.train` and
+  `python -m yoke.cli.config` work now.
+
+Not verified here: CUDA and multi-rank runs, real SLURM submission, and building
+the real 2-frame datasets or a full-size `LodeRunnerViT` from a config. The
+build tests check the trainer arguments for those; Phase 5's preflight
+exercises them.

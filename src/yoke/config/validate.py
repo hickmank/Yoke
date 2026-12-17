@@ -18,6 +18,13 @@ The checks, in order:
 
 Steps 4 and 5 run on the config with defaults filled
 (:func:`yoke.config.loader.resolve`), so they see the values that will be used.
+
+6. With ``check_paths=True`` only: data paths, filelists, a few data files per
+   filelist, and the pretrained checkpoint (read with ``mmap``). These checks
+   are **bounded** for shared file systems: they read at most
+   :data:`PATH_CHECK_PREFIXES` entries of each filelist, probe at most
+   :data:`PATH_CHECK_INDICES` frame files per entry, and never list a
+   directory.
 """
 
 import inspect
@@ -202,12 +209,16 @@ SCHEMA: dict[str, Key] = {
 }
 
 
-def validate(cfg: ResolvedConfig | Mapping[str, Any]) -> list[ConfigError]:
+def validate(
+    cfg: ResolvedConfig | Mapping[str, Any], *, check_paths: bool = False
+) -> list[ConfigError]:
     """Check a loaded config and return every problem found.
 
     Args:
         cfg (ResolvedConfig | Mapping[str, Any]): The config, as returned by
             :func:`yoke.config.loader.load` or as a plain mapping.
+        check_paths (bool): Also check that data paths, filelists, sample data
+            files, and the pretrained checkpoint exist (bounded; see above).
 
     Returns:
         list[ConfigError]: The problems, in config order. Empty if valid.
@@ -240,7 +251,10 @@ def validate(cfg: ResolvedConfig | Mapping[str, Any]) -> list[ConfigError]:
     known = all(registry.get(use.kind, use.name) for use in uses)
     if known and {"model", "loss", "epoch_fn"} <= kinds and _core_blocks_ok(data):
         resolved = resolve(ResolvedConfig(data=dict(data))).data
-        _check_compatibility(resolved, _component_uses(resolved), errors)
+        resolved_uses = _component_uses(resolved)
+        _check_compatibility(resolved, resolved_uses, errors)
+        if check_paths:
+            _check_paths(resolved, resolved_uses, errors)
     return errors
 
 
@@ -997,17 +1011,36 @@ def _check_compatibility(
                 )
             )
 
-    # Constraints of every component used, each run once.
+    found.extend(_constraint_errors(data, uses))
+    for err in found:
+        if err not in errors:
+            errors.append(err)
+
+
+def _constraint_errors(data: Mapping, uses: list[_Use]) -> list[ConfigError]:
+    """Run the constraints of every component used, each once.
+
+    Args:
+        data (Mapping): The config with defaults filled; names are registered.
+        uses (list[_Use]): Its component uses.
+
+    Returns:
+        list[ConfigError]: The problems found.
+    """
+    epoch_use = next(use for use in uses if use.kind == "epoch_fn")
+    epoch = registry.get("epoch_fn", epoch_use.name)
+    epoch_args = data["training"].get("epoch_args", {})
+    key = epoch_args.get(epoch.selector) if epoch.selector else None
+    variant = epoch.variants.get(key)
     contract = variant.contract if variant else None
+    found: list[ConfigError] = []
     seen: list[registry.Constraint] = []
     for use in uses:
         for check in registry.get(use.kind, use.name).constraints:
             if check not in seen:
                 seen.append(check)
                 found.extend(check(data, contract))
-    for err in found:
-        if err not in errors:
-            errors.append(err)
+    return found
 
 
 def _check_contract(
@@ -1140,6 +1173,203 @@ def _check_loss_shape(
             hint,
         )
     )
+
+
+# ---------------------------------------------------------------------------
+# Path checks and checkpoints
+# ---------------------------------------------------------------------------
+
+#: Filelist entries whose data files ``check_paths`` looks for.
+PATH_CHECK_PREFIXES = 3
+#: Frame indices probed per entry (``_pvi_idx00000`` to ``_pvi_idx00009``).
+PATH_CHECK_INDICES = 10
+
+
+def read_checkpoint_model(path: str) -> tuple[str, dict]:
+    """Read a checkpoint's ``model_class`` name and ``model_args``.
+
+    The file is memory-mapped, so only those entries are read, not the
+    weights or optimizer state.
+
+    Args:
+        path (str): A ``.pth`` written by
+            :func:`yoke.utils.checkpointing.save_model_and_optimizer`.
+
+    Returns:
+        tuple[str, dict]: The class name and the ``model_args``.
+    """
+    import torch  # Deferred: only path checks and builds need torch.
+
+    checkpoint = torch.load(path, map_location="cpu", mmap=True, weights_only=False)
+    return checkpoint["model_class"], dict(checkpoint["model_args"])
+
+
+def model_args_differences(
+    entry: registry.Entry, explicit: Mapping, checkpoint_args: Mapping
+) -> list[str]:
+    """List the ``model_args`` keys where a config and a checkpoint disagree.
+
+    Both sides are compared with constants expanded, tuples as lists, and
+    missing keys filled from the model's signature defaults, so a checkpoint
+    written with fewer (default-valued) keys still matches.
+
+    Args:
+        entry (registry.Entry): The model.
+        explicit (Mapping): ``model.args`` from the config.
+        checkpoint_args (Mapping): ``model_args`` from the checkpoint.
+
+    Returns:
+        list[str]: The differing keys, sorted.
+    """
+    defaults = registry.signature_defaults(entry)
+    mine = {**defaults, **registry._to_list(registry.expand_constants(dict(explicit)))}
+    theirs = {**defaults, **registry._to_list(dict(checkpoint_args))}
+    return sorted(k for k in set(mine) | set(theirs) if mine.get(k) != theirs.get(k))
+
+
+def _check_paths(data: Mapping, uses: list[_Use], errors: list[ConfigError]) -> None:
+    """Check data paths, filelists, sample files, and the pretrained checkpoint.
+
+    Args:
+        data (Mapping): The config with defaults filled; names are registered.
+        uses (list[_Use]): Its component uses.
+        errors (list[ConfigError]): Collector for problems found.
+    """
+    for use in uses:
+        if use.kind == "dataset" and isinstance(use.args, Mapping):
+            _check_dataset_paths(use, registry.get("dataset", use.name), errors)
+
+    model = data["model"]
+    pretrained = (model.get("init") or {}).get("pretrained")
+    if not isinstance(pretrained, str):
+        return
+    if not Path(pretrained).is_file():
+        errors.append(
+            ConfigError(
+                "model.init.pretrained",
+                "path_not_found",
+                f"Pretrained checkpoint {pretrained!r} not found.",
+            )
+        )
+        return
+    model_class, checkpoint_args = read_checkpoint_model(pretrained)
+    entry = registry.get("model", model["name"])
+    if model_class != entry.name:
+        errors.append(
+            ConfigError(
+                "model.name",
+                "incompatible",
+                f"Pretrained checkpoint {pretrained!r} holds a {model_class}, not "
+                f"a {entry.name}.",
+                f"Set model.name: {model_class}, or use a {entry.name} checkpoint.",
+            )
+        )
+        return
+    if isinstance(model.get("args"), Mapping):
+        differing = model_args_differences(entry, model["args"], checkpoint_args)
+        if differing:
+            errors.append(
+                ConfigError(
+                    "model.args",
+                    "incompatible",
+                    f"model.args differ from the pretrained checkpoint's for: "
+                    f"{', '.join(differing)}.",
+                    f"Use model.args: {FROM_PRETRAINED}, or match the checkpoint.",
+                )
+            )
+        return
+    # ``from_pretrained``: run the checks that need model args, with the
+    # checkpoint's args standing in, so a mismatched checkpoint is caught here.
+    stand_in = {**data, "model": {**model, "args": registry._to_list(checkpoint_args)}}
+    for err in _constraint_errors(stand_in, _component_uses(stand_in)):
+        hinted = ConfigError(
+            err.path,
+            err.code,
+            f"{err.message} (model args from the pretrained checkpoint)",
+            err.hint,
+        )
+        if hinted not in errors:
+            errors.append(hinted)
+
+
+def _check_dataset_paths(
+    use: _Use, entry: registry.Entry, errors: list[ConfigError]
+) -> None:
+    """Check one dataset's paths, filelists, and a few of its data files.
+
+    Args:
+        use (_Use): The dataset use (args with defaults filled).
+        entry (registry.Entry): The dataset.
+        errors (list[ConfigError]): Collector for problems found.
+    """
+    args = use.args
+    for name in entry.path_args:
+        value = args.get(name)
+        if isinstance(value, str) and not Path(value).exists():
+            errors.append(
+                ConfigError(
+                    f"{use.args_path}.{name}",
+                    "path_not_found",
+                    f"{name} {value!r} does not exist.",
+                )
+            )
+    for name in entry.filelist_args:
+        value = args.get(name)
+        where = f"{use.args_path}.{name}"
+        if isinstance(value, Mapping) and "series" in value:
+            prefixes = list(value["series"])[:PATH_CHECK_PREFIXES]
+        elif isinstance(value, str):
+            if not Path(value).is_file():
+                errors.append(
+                    ConfigError(
+                        where, "path_not_found", f"Filelist {value!r} not found."
+                    )
+                )
+                continue
+            prefixes = _first_lines(value, PATH_CHECK_PREFIXES)
+        else:
+            continue
+        if entry.frame_files is None:
+            continue
+        dir_arg, pattern = entry.frame_files
+        directory = args.get(dir_arg)
+        if not (isinstance(directory, str) and Path(directory).is_dir()):
+            continue  # Already reported as a missing path.
+        for prefix in prefixes:
+            candidates = [
+                Path(directory) / pattern.format(prefix=prefix, index=index)
+                for index in range(PATH_CHECK_INDICES)
+            ]
+            if not any(path.is_file() for path in candidates):
+                errors.append(
+                    ConfigError(
+                        where,
+                        "path_not_found",
+                        f"No data files for {prefix!r} in {directory!r} (looked for "
+                        f"{candidates[0].name} to {candidates[-1].name}).",
+                        f"Check {dir_arg} and the filelist entries.",
+                    )
+                )
+
+
+def _first_lines(path: str, count: int) -> list[str]:
+    """Return the first ``count`` non-empty, stripped lines of a text file.
+
+    Args:
+        path (str): The file.
+        count (int): How many lines to read at most.
+
+    Returns:
+        list[str]: The lines.
+    """
+    lines: list[str] = []
+    with open(path) as f:
+        for line in f:
+            if line.strip():
+                lines.append(line.strip())
+            if len(lines) == count:
+                break
+    return lines
 
 
 # ---------------------------------------------------------------------------

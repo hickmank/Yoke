@@ -12,6 +12,8 @@ The public API:
 - :func:`validate` returns every problem in a config as a :class:`ConfigError`.
 - :func:`catalog` describes the registered components (the discovery API).
 - :func:`json_schema` generates a JSON Schema for config files.
+- :func:`build` turns a resolved, valid config into ``HarnessTrainer`` arguments
+  (it imports torch only when called).
 - :func:`check_call_args` checks keyword arguments against a signature.
 
 The components a config may name are listed in :mod:`yoke.config.registry`.
@@ -19,6 +21,7 @@ The components a config may name are listed in :mod:`yoke.config.registry`.
 See ``dev_plans/config_driven_harness.md`` for the design.
 """
 
+from yoke.config.build import build
 from yoke.config.catalog import catalog
 from yoke.config.errors import ERROR_CODES, ConfigError, ConfigLoadError
 from yoke.config.loader import SCHEMA_VERSION, ResolvedConfig, load, resolve
@@ -30,6 +33,7 @@ __all__ = [
     "ConfigError",
     "ConfigLoadError",
     "ResolvedConfig",
+    "build",
     "catalog",
     "check_call_args",
     "json_schema",

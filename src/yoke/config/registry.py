@@ -234,6 +234,11 @@ class Entry:
         adapters (Mapping[str, Adapter]): Per-argument type adapters.
         filelist_args (tuple[str, ...]): Datasets: arguments that take a
             filelist path and so may be given as ``{series: [...]}``.
+        path_args (tuple[str, ...]): Datasets: arguments naming a file or
+            directory that must exist (checked by ``--check-paths``).
+        frame_files (tuple[str, str] | None): Datasets: ``(directory argument,
+            filename pattern)`` of per-sample data files, with ``{prefix}`` and
+            ``{index}`` placeholders. ``--check-paths`` looks for a few of them.
         constraints (tuple[Constraint, ...]): Extra checks run when the entry
             is used.
     """
@@ -253,6 +258,8 @@ class Entry:
     exclude: tuple[str, ...] = ()
     adapters: Mapping[str, Adapter] = field(default_factory=dict)
     filelist_args: tuple[str, ...] = ()
+    path_args: tuple[str, ...] = ()
+    frame_files: tuple[str, str] | None = None
     constraints: tuple[Constraint, ...] = ()
 
     def load(self) -> object:
@@ -464,6 +471,35 @@ def tabular_dims(cfg: Mapping, contract: str | None) -> list[ConfigError]:
     return errors
 
 
+def lsc_dir_trailing_slash(cfg: Mapping, contract: str | None) -> list[ConfigError]:
+    """``LSC_NPZ_DIR`` must end with ``/`` for the ``LSC_rho2rho`` datasets.
+
+    They join the directory and file names as strings, not as paths.
+
+    Args:
+        cfg (Mapping): The config.
+        contract (str | None): The selected contract (unused).
+
+    Returns:
+        list[ConfigError]: The problems found.
+    """
+    errors = []
+    for name in ("LSC_rho2rho_temporal_DataSet", "LSC_rho2rho_temporal_2frame_DataSet"):
+        for path, args in _dataset_args(cfg, name):
+            directory = args.get("LSC_NPZ_DIR")
+            if isinstance(directory, str) and not directory.endswith("/"):
+                errors.append(
+                    ConfigError(
+                        f"{path}.LSC_NPZ_DIR",
+                        "constraint",
+                        f"{name} joins LSC_NPZ_DIR and file names as strings, so "
+                        "the directory must end with '/'.",
+                        f"Use {directory}/",
+                    )
+                )
+    return errors
+
+
 def vit_shape(cfg: Mapping, contract: str | None) -> list[ConfigError]:
     """LodeRunnerViT's head sizes must multiply out, and frames must match.
 
@@ -572,6 +608,7 @@ _ENTRIES: tuple[Entry, ...] = (
         "TabularCSV_DataSet",
         f"{_DATASETS}.tabular_csv:TabularCSV_DataSet",
         contract="array",
+        path_args=("csv_path",),
         constraints=(tabular_dims,),
     ),
     Entry(
@@ -580,6 +617,8 @@ _ENTRIES: tuple[Entry, ...] = (
         f"{_DATASETS}.pagosa_2frame:CYL_2frame_canonical_DataSet",
         contract="loderunner 2-frame varchan",
         filelist_args=("file_prefix_list",),
+        path_args=("npz_dir", "csv_filepath"),
+        frame_files=("npz_dir", "{prefix}_pvi_idx{index:05d}.npz"),
         constraints=(batch_size_one, canonical_default_vars),
     ),
     Entry(
@@ -588,6 +627,8 @@ _ENTRIES: tuple[Entry, ...] = (
         f"{_DATASETS}.pagosa_2frame:LSC_2frame_canonical_DataSet",
         contract="loderunner 2-frame varchan",
         filelist_args=("file_prefix_list",),
+        path_args=("LSC_NPZ_DIR",),
+        frame_files=("LSC_NPZ_DIR", "{prefix}_pvi_idx{index:05d}.npz"),
         constraints=(batch_size_one, canonical_default_vars),
     ),
     Entry(
@@ -596,7 +637,10 @@ _ENTRIES: tuple[Entry, ...] = (
         f"{_DATASETS}.lsc_dataset:LSC_rho2rho_temporal_DataSet",
         contract="loderunner 1-step",
         filelist_args=("file_prefix_list",),
+        path_args=("LSC_NPZ_DIR",),
+        frame_files=("LSC_NPZ_DIR", "{prefix}_pvi_idx{index:05d}.npz"),
         adapters={"hydro_fields": STR_ARRAY},
+        constraints=(lsc_dir_trailing_slash,),
     ),
     Entry(
         "dataset",
@@ -604,7 +648,10 @@ _ENTRIES: tuple[Entry, ...] = (
         f"{_DATASETS}.lsc_dataset:LSC_rho2rho_temporal_2frame_DataSet",
         contract="loderunner 2-frame",
         filelist_args=("file_prefix_list",),
+        path_args=("LSC_NPZ_DIR",),
+        frame_files=("LSC_NPZ_DIR", "{prefix}_pvi_idx{index:05d}.npz"),
         adapters={"hydro_fields": STR_ARRAY},
+        constraints=(lsc_dir_trailing_slash,),
     ),
     # --- models -------------------------------------------------------------
     Entry(

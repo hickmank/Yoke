@@ -56,6 +56,8 @@ Source = "https://github.com/lanl/yoke"
 yoke-start-study = "yoke.cli.start_study:main"
 yoke-evaluate-study = "yoke.cli.evaluate_study:main"
 yoke-plot-loss = "yoke.cli.plot_loss:main"
+yoke-train = "yoke.cli.train:main"
+yoke-config = "yoke.cli.config:main"
 
 [tool.ruff]
 line-length = 89
