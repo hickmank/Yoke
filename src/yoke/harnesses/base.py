@@ -3,8 +3,29 @@
 import os
 import shutil
 import pandas as pd
+import yaml
 from pathlib import Path
 from yoke.helpers import strings
+
+#: Name of the base config that makes a harness directory a *config harness*.
+CONFIG_TEMPLATE = "training_config.yaml"
+
+
+class StudyConfigError(Exception):
+    """Raised when a study's config cannot be rendered or is invalid.
+
+    Args:
+        studyIDX (int): The study (CSV row) whose config failed.
+        errors (list): The :class:`yoke.config.ConfigError` problems found.
+    """
+
+    def __init__(self, studyIDX: int, errors: list) -> None:
+        """Store the study index and errors; build a multi-line message."""
+        self.studyIDX = studyIDX
+        self.errors = list(errors)
+        lines = [f"study {studyIDX:03d}: {len(self.errors)} config error(s):"]
+        lines += [f"  {err}" for err in self.errors]
+        super().__init__("\n".join(lines))
 
 
 class HarnessStudy:
@@ -38,6 +59,20 @@ class HarnessStudy:
 
         Lines bounded by ``# <<optional:KEY>>`` and ``# <<end>>`` are included in
         the rendered output only when ``KEY`` is present in the substitution dict.
+
+    Config harnesses:
+        A harness directory holding ``training_config.yaml`` is a *config
+        harness*, trained by ``yoke-train`` instead of a train script. For each
+        CSV row, :meth:`generate_study_config` writes
+        ``study###_config.yaml``: the base config with the row's **dotted
+        columns** applied as overrides. A column named ``model.args.embed_dim``
+        sets that config path, exactly like ``yoke-train --set``. Cells are read
+        as YAML values (``512``, ``5e-5``, ``true``, ``"[a, b]"``). Columns
+        without a dot (``KNODES``, ``NGPUS``, ...) still fill ``<KEY>`` tokens in
+        the templates. A dotted column must name a path that exists in the base
+        config once defaults are filled, and its cells must not be empty. Each
+        study config is validated (without path checks) before anything is
+        written, so ``yoke-start-study --dryrun`` reports config errors.
 
     Args:
         rundir (str or Path): Output directory for the study run
@@ -121,6 +156,9 @@ class HarnessStudy:
             )
         self.evaluation_enabled = all(path.exists() for path in evaluation_files)
 
+        self.config_template = self.template_dir / CONFIG_TEMPLATE
+        self.config_enabled = self.config_template.is_file()
+
         self.rundir.mkdir(parents=True, exist_ok=True)
 
     def load_hyperparameters(self, csv_path: str) -> list[dict]:
@@ -152,7 +190,172 @@ class HarnessStudy:
             study["studyIDX"] = int(idx)
             study_list.append(study)
 
+        # ``yoke-evaluate-study`` calls this on an instance made with
+        # ``__new__`` (no ``__init__``), so the attribute may be absent; it then
+        # reads the CSV exactly as before config harnesses existed.
+        if getattr(self, "config_enabled", False):
+            self._use_raw_dotted_cells(csv_path, study_list)
         return study_list
+
+    @staticmethod
+    def _use_raw_dotted_cells(csv_path: str, study_list: list[dict]) -> None:
+        """Replace dotted-column values by the cells' raw text, in place.
+
+        Dotted columns are config overrides, parsed as YAML later, so pandas'
+        own conversions must not apply: it would turn an empty cell into
+        ``NaN``, ``"null"`` into ``NaN``, and ``"[a, b]"`` would stay a string
+        while ``"true"`` might become a bool, depending on the whole column.
+
+        Args:
+            csv_path (str): The hyperparameter CSV.
+            study_list (list[dict]): Rows from :meth:`load_hyperparameters`.
+        """
+        raw = pd.read_csv(
+            csv_path,
+            sep=",",
+            header=0,
+            index_col=0,
+            comment="#",
+            engine="python",
+            dtype=str,
+            keep_default_na=False,
+        )
+        dotted = [col for col in raw.columns if "." in col]
+        for study, idx in zip(study_list, raw.index.values, strict=True):
+            for col in dotted:
+                study[col] = raw.at[idx, col].strip()
+
+    def study_config(self, study: dict) -> object:
+        """Render and validate the config of one study (CSV row).
+
+        The base ``training_config.yaml`` is loaded with the row's dotted
+        columns as ``--set``-style overrides, in column order. Nothing is
+        written.
+
+        Args:
+            study (dict): Study substitution dictionary for one CSV row.
+
+        Returns:
+            yoke.config.ResolvedConfig: The study's config, as loaded (overlays
+            applied, defaults not yet filled).
+
+        Raises:
+            StudyConfigError: With every problem found: empty cells, dotted
+                columns naming no config path, load errors, and validation
+                errors.
+        """
+        # Deferred import: script harnesses never need yoke.config.
+        from yoke.config import ConfigError, ConfigLoadError, load, resolve, validate
+        from yoke.config.errors import suggest
+        from yoke.config.loader import get_path
+
+        sid = study["studyIDX"]
+        dotted = {key: value for key, value in study.items() if "." in key}
+        try:
+            base = resolve(load(self.config_template)).data
+        except ConfigLoadError as exc:
+            raise StudyConfigError(sid, exc.errors) from exc
+
+        errors = []
+        overrides = []
+        for key, value in dotted.items():
+            if value == "":
+                errors.append(
+                    ConfigError(
+                        key,
+                        "missing",
+                        f"Column {key!r} is empty for study {sid}.",
+                        "Give every study a value, or move the setting into "
+                        f"{CONFIG_TEMPLATE}.",
+                    )
+                )
+                continue
+            try:
+                get_path(base, key)
+            except KeyError as exc:
+                parent, _, leaf = key.rpartition(".")
+                try:
+                    siblings = get_path(base, parent) if parent else base
+                except KeyError:
+                    siblings = {}
+                keys = siblings if isinstance(siblings, dict) else {}
+                errors.append(
+                    ConfigError(
+                        key,
+                        "unknown_key",
+                        f"Column {key!r} names no path in {CONFIG_TEMPLATE} "
+                        f"({exc.args[0]}).",
+                        suggest(leaf, keys, "keys") or "Check the column name.",
+                    )
+                )
+                continue
+            overrides.append(f"{key}={value}")
+        if errors:
+            raise StudyConfigError(sid, errors)
+
+        try:
+            cfg = load(self.config_template, overrides)
+        except ConfigLoadError as exc:
+            raise StudyConfigError(sid, exc.errors) from exc
+        errors = validate(cfg)
+        if errors:
+            raise StudyConfigError(sid, errors)
+        return cfg
+
+    def check_study_configs(self, study_list: list[dict]) -> list[StudyConfigError]:
+        """Render and validate every study's config, collecting all failures.
+
+        Called by ``yoke-start-study`` before any study directory is made, so a
+        bad row stops the whole launch, not just its own study.
+
+        Args:
+            study_list (list[dict]): Rows from :meth:`load_hyperparameters`.
+
+        Returns:
+            list[StudyConfigError]: One per failing study; empty if all pass, or
+            if this is not a config harness.
+        """
+        if not self.config_enabled:
+            return []
+        failures = []
+        for study in study_list:
+            try:
+                self.study_config(study)
+            except StudyConfigError as exc:
+                failures.append(exc)
+        return failures
+
+    def generate_study_config(
+        self, study_dir: Path, study: dict, cfg: object | None = None
+    ) -> Path:
+        """Write ``study###_config.yaml`` for one study of a config harness.
+
+        Args:
+            study_dir (Path): The study directory.
+            study (dict): Study substitution dictionary for one CSV row.
+            cfg (object | None): The study's config from :meth:`study_config`,
+                if already rendered; rendered here otherwise.
+
+        Returns:
+            Path: The written config.
+
+        Raises:
+            StudyConfigError: If the study's config is invalid.
+        """
+        cfg = cfg if cfg is not None else self.study_config(study)
+        sid = study["studyIDX"]
+        dotted = [key for key in study if "." in key]
+        header = [
+            f"# Written by yoke-start-study for study {sid:03d}: "
+            f"{self.config_template.name} with the CSV row's dotted columns "
+            f"({', '.join(dotted) or 'none'}).",
+            "# yoke-train fills defaults and records the result in "
+            "resolved_config.yaml.",
+        ]
+        path = study_dir / f"study{sid:03d}_config.yaml"
+        body = yaml.safe_dump(cfg.data, sort_keys=False, default_flow_style=False)
+        path.write_text("\n".join(header) + "\n" + body)
+        return path
 
     def render_template(self, template_path: Path, substitutions: dict) -> str:
         """Render a template file, honoring optional conditional blocks.
@@ -354,9 +557,14 @@ class HarnessStudy:
             study (dict): Study substitution dictionary for a single CSV row.
         """
         # Make Study Directory
+        # Render (and validate) a config harness's study config before making
+        # anything, so an invalid row leaves no half-made study directory.
+        cfg = self.study_config(study) if self.config_enabled else None
         study_dir = self.rundir / "study_{:03d}".format(study["studyIDX"])
         study_dir.mkdir(parents=True, exist_ok=True)
 
+        if cfg is not None:
+            self.generate_study_config(study_dir, study, cfg)
         self.copy_files(study_dir)
         self.generate_tmpl_inputs(study_dir, study)
         self.generate_evaluation_templates(study_dir, study)

@@ -11,11 +11,15 @@ Expected Files in Harness Directory:
     - training_slurm.tmpl
     - cp_files.txt
     - <study_parameters>.csv
-    - <training_routine>.py
+    - <training_routine>.py, or training_config.yaml for a config harness
 
+For a config harness, every row's ``study###_config.yaml`` is rendered and
+validated first; if any row fails, the errors are printed and nothing is
+created or submitted.
 """
 
 import argparse
+import sys
 
 from yoke.helpers import cli
 from yoke.harnesses.base import HarnessStudy
@@ -43,6 +47,17 @@ def main() -> None:
         dryrun=args.dryrun,
     )
     study_list = harness.load_hyperparameters(args.csv)
+
+    failures = harness.check_study_configs(study_list)
+    if failures:
+        for failure in failures:
+            print(failure, file=sys.stderr)
+        print(
+            f"yoke-start-study: {len(failures)} study config(s) invalid; nothing "
+            "was created or submitted.",
+            file=sys.stderr,
+        )
+        sys.exit(1)
 
     for study in study_list:
         harness.run_study(study)

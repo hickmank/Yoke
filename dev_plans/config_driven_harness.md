@@ -2,7 +2,7 @@
 
 Started 2026-12-16 on branch `config_driven_harness`. Status: **D1-D8 accepted
 2026-12-16 (all as recommended); implementation approved 2026-12-17. Phases
-1-3 done** (see §10 for progress and the small choices made while implementing). The
+1-4 done** (see §10 for progress and the small choices made while implementing). The
 pre-work fixes in §8 are done. Supersedes the rough idea in
 `dev_plans/config_driven_harness_idea.md` (written 2026-11-10). That file can be
 deleted once this plan is approved, but only together with repointing
@@ -873,3 +873,48 @@ Not verified here: CUDA and multi-rank runs, real SLURM submission, and building
 the real 2-frame datasets or a full-size `LodeRunnerViT` from a config. The
 build tests check the trainer arguments for those; Phase 5's preflight
 exercises them.
+
+### Phase 4 (done 2026-12-17)
+
+Files:
+
+- `src/yoke/harnesses/base.py`: `HarnessStudy` gains `config_enabled`,
+  `study_config`, `check_study_configs`, `generate_study_config`, and
+  `StudyConfigError`, and `run_study` writes the study config;
+- `src/yoke/cli/start_study.py`: checks every row first;
+- new `tests/harnesses/test_config_harness.py`.
+
+Results: 15 new tests, and the full suite passed (1229) with `-Werror`. `ruff
+check` and `ruff format --check` are clean on `src` and `tests`.
+
+The integration tests run `yoke-start-study --dryrun` on a synthetic harness,
+then `yoke-train` from the rendered `study001_START.input`, then the rendered
+restart `@`-file. They also check that a config edited mid-chain is refused.
+
+Small choices made while implementing:
+
+- **Dotted-column paths are checked against the base config with defaults
+  filled**, not as written. That rejects typos but lets a study sweep any real
+  argument (for example `model.args.dropout`) without restating it in the base.
+- **Dotted cells are read as raw text** in a second `pandas` read
+  (`dtype=str`, `keep_default_na=False`), then parsed as YAML like `--set`
+  values. So `null` is an explicit null, an empty cell is an error, and quoted
+  lists work. This applies only to config harnesses. None of the 26 existing
+  harness CSVs has a dotted column name.
+- **Validate everything before creating anything.**
+  - `yoke-start-study` renders and validates every row before creating any
+    study directory. If any row fails, it prints all failures and exits 1, and
+    nothing is created or submitted.
+  - `run_study` also validates before making the study directory.
+- **What `study###_config.yaml` holds.** It is the loaded config: `extends`
+  merged, `like` expanded, dotted overrides applied, defaults not yet filled.
+  `yoke-train` fills the defaults and records the result as
+  `resolved_config.yaml`.
+- **Dotted values stay in the template substitution dict**, so `<KEY>`-style
+  use of them in a submission template (such as a job name) still works.
+- **Regression found and fixed.** `yoke-evaluate-study` calls
+  `load_hyperparameters` on an instance made with `__new__`, so the new check
+  reads `config_enabled` with a `False` default.
+- Relative paths inside a config resolve against the **study** directory
+  (`runs/study_###/`), where `yoke-train` runs. The Phase 5 harness configs use
+  absolute or study-relative paths accordingly.
