@@ -1,8 +1,9 @@
 # Plan: Config-Driven Harnesses
 
 Started 2026-12-16 on branch `config_driven_harness`. Status: **D1-D8 accepted
-2026-12-16 (all as recommended); implementation not yet approved.** The pre-work
-fixes in §8 are done. Supersedes the rough idea in
+2026-12-16 (all as recommended); implementation approved 2026-12-17. Phase 1
+done** (see §10 for progress and the small choices made while implementing). The
+pre-work fixes in §8 are done. Supersedes the rough idea in
 `dev_plans/config_driven_harness_idea.md` (written 2026-11-10). That file can be
 deleted once this plan is approved, but only together with repointing
 `skills/README.md:47`, which links to it (the skills test checks that linked
@@ -716,3 +717,34 @@ The plan was checked against every skill in `skills/`, `shared/cards.md`, and
   EMA/grad-clip support (§3.3).
 - **Skill coverage.** Phase 6 originally named two skills. It now lists every
   affected skill and reference file, plus card config fragments (§4 Phase 6).
+
+## 10. Implementation log
+
+### Phase 1 (done 2026-12-17)
+
+Files: `src/yoke/config/{__init__,errors,loader,validate}.py`,
+`tests/config/{__init__,conftest,test_loader,test_validate}.py`, and `pyyaml` in
+`pyproject.toml` (D1, needed by the loader). Results: 96 new tests, full suite
+1029 passed with `-Werror`; `ruff check` and `ruff format --check` are clean on
+`src` and `tests`.
+
+Small choices made while implementing (none changes the design):
+
+- `ConfigError` and `ConfigLoadError` live in a small `errors.py`, not
+  `validate.py`. The loader raises errors too, and this avoids an import cycle.
+- Two error codes were added to the §3.4 list: `parse` (unreadable file, bad
+  YAML/JSON, malformed `--set`) and `unknown_key` (a config key the schema does
+  not define, as opposed to `unknown_arg`, a component argument).
+- `load()` does steps 1-3 of §3.2 and raises `ConfigLoadError`; `validate()` is
+  a separate call that returns the error list. Filling defaults (step 4) needs
+  the registry and lands in Phase 2.
+- YAML floats: PyYAML reads `1e-5` (no dot) as a **string** (YAML 1.1). The
+  loader uses a `SafeLoader` subclass that reads it as a float, for files,
+  `--set` values, and (Phase 4) CSV cells.
+- A mixture spec may also set `length` (the `MixedDataSet` argument):
+  `{mixture: [...], length: N}`. Mixture weights must be positive, matching
+  `MixedDataSet`; drop a member instead of giving it weight 0.
+- `model.init.method` accepts only `full` in v1, and `model.init.trainable` is
+  rejected as reserved.
+- Directive values (`{series: [...]}`, `{const: NAME}`) are recognized but
+  skipped by argument type checks; the registry expands them in Phase 2.
