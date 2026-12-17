@@ -218,6 +218,13 @@ def _structural(errors: list[ConfigError]) -> list[ConfigError]:
     return [e for e in errors if e.code != "unknown_name" and ".args" not in e.path]
 
 
+def test_weight_zero_member_is_allowed(valid_config: dict) -> None:
+    """A weight-0 member is valid while another member has weight > 0."""
+    valid_config["data"]["train"] = _mixture(0.0, 1.0)
+    valid_config["data"]["validation"] = {"like": "train"}
+    assert _errors(valid_config) == []
+
+
 def test_mixture_is_valid(valid_config: dict) -> None:
     """A weighted mixture is an accepted dataset spec."""
     valid_config["data"]["train"] = _mixture(1.0, 2)
@@ -229,7 +236,12 @@ def test_mixture_is_valid(valid_config: dict) -> None:
     ("spec", "expected", "hint"),
     [
         (_mixture(), [("data.train.mixture", "constraint")], "Add a member"),
-        (_mixture(0.0), [("data.train.mixture.0.weight", "constraint")], "Remove"),
+        (_mixture(0.0), [("data.train.mixture", "constraint")], "weight > 0"),
+        (
+            _mixture(1.0, -1.0),
+            [("data.train.mixture.1.weight", "constraint")],
+            "leaves the member out",
+        ),
         (
             {"mixture": [{"dataset": "D"}]},
             [("data.train.mixture.0.weight", "missing")],

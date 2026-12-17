@@ -8,7 +8,8 @@ path a hand-written harness does:
   :func:`yoke.utils.builders.build_from_pretrained` (which also covers the
   plain fresh and continuation cases);
 - ``data`` becomes a ``dataset_builder``; a ``mixture`` becomes a
-  :class:`~yoke.datasets.mixed_dataset.MixedDataSet`, and ``{series: [...]}``
+  :class:`~yoke.datasets.mixed_dataset.MixedDataSet` of its members with
+  weight > 0 (weight 0 leaves a member out), and ``{series: [...]}``
   filelists are written to files first;
 - ``loss``, ``training.optimizer``, and ``training.scheduler`` become the loss,
   optimizer, and scheduler builders;
@@ -334,6 +335,8 @@ def _dataset_factory(
 
     parts = []
     for index, member in enumerate(members):
+        if member["weight"] == 0:
+            continue  # Left out, as ``--lsc_weight 0`` does in the scripts.
         entry = registry.get("dataset", member["dataset"])
         kwargs = component_kwargs(entry, member["args"], writer, f"{split}_{index}")
         parts.append((entry, kwargs, member["weight"]))

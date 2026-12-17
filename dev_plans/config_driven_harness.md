@@ -2,7 +2,7 @@
 
 Started 2026-12-16 on branch `config_driven_harness`. Status: **D1-D8 accepted
 2026-12-16 (all as recommended); implementation approved 2026-12-17. Phases
-1-4 done** (see §10 for progress and the small choices made while implementing). The
+1-5 done** (see §10 for progress and the small choices made while implementing). The
 pre-work fixes in §8 are done. Supersedes the rough idea in
 `dev_plans/config_driven_harness_idea.md` (written 2026-11-10). That file can be
 deleted once this plan is approved, but only together with repointing
@@ -490,10 +490,12 @@ version. Each conversion is a **new sibling directory**. *(Decision D8.)*
     points at it.
 14. `ro_tpbf_mlp_cfg/`: tabular user data, `TabularCSV_DataSet`, `SwiGLU_mlp`,
     `VectorLpLoss`, array epoch, CPU. This is the closest existing case to "train
-    on the user's own CSV". *(Decision D5.)* The config points at the
-    original table, `../ro_tpbf_mlp/tpbf_training_set_261105.csv`, rather than
-    copying it or moving it to a shared data directory: Yoke should not house a
-    data directory (decided 2026-12-17).
+    on the user's own CSV". *(Decision D5.)* The table stays where it
+    is: Yoke should not house a data directory. `cp_files.txt` copies
+    `../ro_tpbf_mlp/tpbf_training_set_261105.csv` into each study directory, as
+    the original harness does, and the config names it `./tpbf_training_set_261105.csv`
+    (relative to the study directory, where `yoke-train` runs). Decided
+    2026-12-17.
 15. Equivalence checks, old script against config, on the same inputs:
     - identical `model_args` and parameter count;
     - optimizer hyperparameters;
@@ -918,3 +920,100 @@ Small choices made while implementing:
 - Relative paths inside a config resolve against the **study** directory
   (`runs/study_###/`), where `yoke-train` runs. The Phase 5 harness configs use
   absolute or study-relative paths accordingly.
+
+### Phase 5 (done 2026-12-17)
+
+New sibling harnesses (the originals are unchanged):
+
+- `applications/harnesses/ro_tpbf_mlp_cfg/`:
+  - `training_config.yaml`, the short `training_input.tmpl`, and
+    `training_slurm.tmpl` (the original with only the launch line changed);
+  - `cp_files.txt`, which copies `../ro_tpbf_mlp/tpbf_training_set_261105.csv`
+    into each study;
+  - `tpbf_kfold_smoke.csv` with dotted columns, and a README.
+- `applications/harnesses/ch_ldrViT_lsc_cyl_cfg/`: the same set of files.
+  The base config is smoke study 1 (joint LSC + CYL) with the original
+  Chicoma paths, `cp_files.txt` is empty, and studies 2 and 3 set a mixture
+  weight to 0.
+
+Code and tests:
+
+- `src/yoke/config/`: weight-0 mixture members (below), and a fix in
+  `registry._to_list`.
+- `src/yoke/harnesses/base.py`: the dotted-column parent rule (below).
+- New `tests/harnesses/equivalence.py` (the comparison helper) and
+  `tests/harnesses/test_cfg_harnesses.py`, plus updated tests.
+
+Results: the full suite passed (1241) with `-Werror`. `ruff check` (also with
+`--preview`) and `ruff format --check` are clean on `src` and `tests`.
+
+**Equivalence (step 15).** How the comparison works:
+
+- The script side runs the original train script's `__main__` with
+  `HarnessTrainer` replaced by a recorder, which captures exactly what the
+  script would train with.
+- The config side is `yoke.config.build` on the rendered study config.
+- `tests/harnesses/equivalence.py` compares the two.
+
+| check | `ro_tpbf_mlp` (studies 901, 902) | `ch_ldrViT_lsc_cyl` (studies 1-3) | `ch_ldrViT_lsc_cyl`, study 3, real data |
+| --- | --- | --- | --- |
+| trainer args, device, epoch fn and kwargs, EMA | identical | identical | identical |
+| `model_args` | identical | identical (absent keys = defaults) | identical (from the checkpoint) |
+| parameter count | 17,796 both | not built | 327,568,492 both |
+| initial weights (same seed / pretrained) | identical | not built | identical |
+| optimizer hyperparameters | identical | identical | identical |
+| LR schedule, 300 steps | identical | identical | identical |
+| loss settings | identical | identical | identical |
+| first validation sample | identical | not built | identical |
+| preflight losses | identical | not run | identical: 501.95703125 both |
+
+Where each column was run:
+
+- **TPBF columns:** in CI, with a seeded synthetic table that only borrows the
+  TPBF column names.
+- **LSC+CYL studies 1-3:** in CI, wiring only. The 327.6M-parameter model is
+  not built and no data is read.
+- **The real-data column:** run once, outside the test suite, by
+  `yoke_cfg_equivalence/lsc_cyl_preflight.py` at the workspace root. That script
+  is deliberately not part of Yoke, because it needs local data. It used:
+  - the 4 simulations of the workspace's `cx241203_sample/`;
+  - `yoke/data_subsamples/design_cx241203_MASTER.csv`;
+  - a start from `lsc_prtrn_study002_modelState_epoch0006_ema.pth`;
+  - the CPU.
+
+  It took about 23 s with a 10.6 GB peak, because both models are held at once.
+
+Findings:
+
+- **`registry._to_list` bug, fixed.** It did not recurse into dicts, so a
+  checkpoint's tuple `model_args` (`image_size`, ...) never matched a config's
+  lists, and explicit `model.args` plus a pretrained checkpoint was wrongly
+  rejected. A regression test was added.
+- **Stale README.** The original TPBF README's parameter count (17,804) is
+  stale; the script builds 17,796. The original README was left unchanged.
+- **Unseeded frame draws.** The PAGOSA 2-frame datasets draw frame triplets
+  from an unseeded `np.random.default_rng()` (`pagosa_2frame.py:219`), so two
+  runs of the same harness draw different frames. The comparison seeds each
+  dataset's generator identically on both sides. Neither harness was changed.
+- **`data_subsamples/` is too sparse for random draws.** Its 3 LSC frames
+  (indices 1-3) rarely yield a usable sample from random triplets, which is
+  why the real-data check is the CYL-only study on `cx241203_sample/`.
+
+Decisions and changes made during this phase:
+
+- **Weight 0 leaves a mixture member out** (decided by the user 2026-12-17).
+  The member is not built and its paths are not checked, as `--lsc_weight 0`
+  does in the script harness. Weights must be >= 0, with at least one > 0.
+  This relaxes the Phase 1 rule.
+- **Dotted columns:** the column's *parent* path must exist in the resolved
+  base, and the leaf is checked by normal validation (`unknown_arg` /
+  `unknown_key` with did-you-mean). This allows, for example,
+  `model.init.pretrained` under a base `init: {}`. It refines the Phase 4 rule.
+- The heavy real-data comparison does not live in Yoke's tests (user request,
+  2026-12-17).
+- `summarize_kfold.py` and `baselines_kfold.py` are not part of
+  `ro_tpbf_mlp_cfg`: they read script-harness argument files.
+
+Not verified here (HPC smoke test by the user): LSC data, multi-GPU DDP on
+Chicoma, rocinante CPU runs, and real SLURM submission and continuation of
+either `_cfg` harness.

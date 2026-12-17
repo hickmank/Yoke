@@ -11,6 +11,28 @@ from yoke.helpers import strings
 CONFIG_TEMPLATE = "training_config.yaml"
 
 
+def _first_missing(data: dict, dotted: str) -> tuple[str, list[str]]:
+    """Find the first segment of a dotted path that ``data`` does not have.
+
+    Args:
+        data (dict): A config.
+        dotted (str): A path known not to exist.
+
+    Returns:
+        tuple[str, list[str]]: The missing segment, and the keys that exist at
+        that level (for a did-you-mean hint).
+    """
+    node: object = data
+    for part in dotted.split("."):
+        if isinstance(node, dict) and part in node:
+            node = node[part]
+        elif isinstance(node, list) and part.isdigit() and int(part) < len(node):
+            node = node[int(part)]
+        else:
+            return part, list(node) if isinstance(node, dict) else []
+    return dotted, []
+
+
 class StudyConfigError(Exception):
     """Raised when a study's config cannot be rendered or is invalid.
 
@@ -69,8 +91,9 @@ class HarnessStudy:
         sets that config path, exactly like ``yoke-train --set``. Cells are read
         as YAML values (``512``, ``5e-5``, ``true``, ``"[a, b]"``). Columns
         without a dot (``KNODES``, ``NGPUS``, ...) still fill ``<KEY>`` tokens in
-        the templates. A dotted column must name a path that exists in the base
-        config once defaults are filled, and its cells must not be empty. Each
+        the templates. A dotted column's parent path must exist in the base
+        config once defaults are filled (its leaf may be new, then validated),
+        and its cells must not be empty. Each
         study config is validated (without path checks) before anything is
         written, so ``yoke-start-study --dryrun`` reports config errors.
 
@@ -270,22 +293,33 @@ class HarnessStudy:
                     )
                 )
                 continue
+            # The column's parent must exist in the base (defaults filled); the
+            # leaf itself may be new, such as model.init.pretrained under an
+            # empty ``init: {}``. Validation then rejects unknown leaves (keys
+            # or component arguments) with did-you-mean hints.
+            parent, _, leaf = key.rpartition(".")
             try:
-                get_path(base, key)
+                siblings = get_path(base, parent) if parent else base
             except KeyError as exc:
-                parent, _, leaf = key.rpartition(".")
-                try:
-                    siblings = get_path(base, parent) if parent else base
-                except KeyError:
-                    siblings = {}
-                keys = siblings if isinstance(siblings, dict) else {}
+                missing, keys = _first_missing(base, parent)
                 errors.append(
                     ConfigError(
                         key,
                         "unknown_key",
                         f"Column {key!r} names no path in {CONFIG_TEMPLATE} "
                         f"({exc.args[0]}).",
-                        suggest(leaf, keys, "keys") or "Check the column name.",
+                        suggest(missing, keys, "keys") or "Check the column name.",
+                    )
+                )
+                continue
+            if not isinstance(siblings, dict | list):
+                errors.append(
+                    ConfigError(
+                        key,
+                        "unknown_key",
+                        f"Column {key!r} sets a key inside {parent!r}, which is "
+                        f"{type(siblings).__name__}, not a mapping.",
+                        f"Give {parent!r} a mapping value in {CONFIG_TEMPLATE}.",
                     )
                 )
                 continue

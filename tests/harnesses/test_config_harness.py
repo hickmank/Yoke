@@ -133,15 +133,41 @@ def test_cells_are_yaml(tmp_path: Path, cell: str, value: object) -> None:
 
 
 def test_unknown_dotted_column(tmp_path: Path) -> None:
-    """A dotted column naming no config path is an error with a suggestion."""
+    """A misspelled leaf is caught by validation, with a suggestion."""
     harness = _study(_harness(tmp_path, "studyIDX,model.args.hiden_dims\n1,[4]\n"))
     (study,) = harness.load_hyperparameters(str(tmp_path / "hyperparameters.csv"))
     with pytest.raises(StudyConfigError) as exc:
         harness.run_study(study)
-    assert _codes(exc) == [("model.args.hiden_dims", "unknown_key")]
+    assert _codes(exc) == [("model.args.hiden_dims", "unknown_arg")]
     assert exc.value.errors[0].hint.startswith("Did you mean 'hidden_dims'")
     assert "study 001" in str(exc.value)
     assert not (tmp_path / "runs" / "study_001").exists()
+
+
+def test_unknown_dotted_parent(tmp_path: Path) -> None:
+    """A column whose parent path does not exist is rejected before loading."""
+    csv = "studyIDX,modle.args.hidden_dims,training.batch_size.x\n1,[4],1\n"
+    harness = _study(_harness(tmp_path, csv))
+    (study,) = harness.load_hyperparameters(str(tmp_path / "hyperparameters.csv"))
+    with pytest.raises(StudyConfigError) as exc:
+        harness.study_config(study)
+    assert _codes(exc) == [
+        ("modle.args.hidden_dims", "unknown_key"),
+        ("training.batch_size.x", "unknown_key"),
+    ]
+    assert exc.value.errors[0].hint.startswith("Did you mean 'model'")
+    assert "not a mapping" in exc.value.errors[1].message
+
+
+def test_new_leaf_under_existing_block(tmp_path: Path) -> None:
+    """A leaf absent from the base can be set if its parent block exists."""
+    _harness(tmp_path, "studyIDX,model.init.method\n1,full\n")
+    base = yaml.safe_load((tmp_path / "training_config.yaml").read_text())
+    base["model"]["init"] = {}
+    (tmp_path / "training_config.yaml").write_text(yaml.safe_dump(base))
+    harness = _study(tmp_path)
+    (study,) = harness.load_hyperparameters(str(tmp_path / "hyperparameters.csv"))
+    assert harness.study_config(study).data["model"]["init"] == {"method": "full"}
 
 
 def test_empty_cell(tmp_path: Path) -> None:

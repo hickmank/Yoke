@@ -148,6 +148,27 @@ def test_mixture_build(table_cfg: dict, tmp_path: Path) -> None:
     assert len(train) == 50
 
 
+def test_weight_zero_member_is_not_built(table_cfg: dict, tmp_path: Path) -> None:
+    """Weight 0 leaves a member out of the mixture, and its paths unchecked."""
+    member = table_cfg["data"]["train"]
+    gone = {
+        "weight": 0,
+        "dataset": "TabularCSV_DataSet",
+        "args": {**member["args"], "csv_path": str(tmp_path / "missing.csv")},
+    }
+    table_cfg["data"]["train"] = {"mixture": [gone, {"weight": 1.0, **member}]}
+    table_cfg["data"]["validation"] = {
+        "like": "train",
+        "set": {"mixture.1.args.split": "holdout"},
+    }
+    cfg = resolve(load(table_cfg))
+    assert validate(cfg, check_paths=True) == []
+    built = build(cfg, _run(), filelist_dir=tmp_path)
+    train, _ = built.trainer_kwargs["dataset_builder"](built.args)
+    assert isinstance(train, MixedDataSet)
+    assert len(train.datasets) == 1
+
+
 def test_provenance_hook(table_cfg: dict, tmp_path: Path) -> None:
     """``on_before_save`` adds the resolved config and its hash."""
     cfg = resolve(load(table_cfg))
@@ -243,6 +264,25 @@ def test_explicit_args_must_match_pretrained(table_cfg: dict, tmp_path: Path) ->
     assert "hidden_dims" in errors[0].message
     with pytest.raises(ValueError, match="hidden_dims"):
         inspect_model(cfg)
+
+
+def test_pretrained_tuple_args_match_lists(table_cfg: dict, tmp_path: Path) -> None:
+    """Checkpoints store tuples where configs have lists; those still match."""
+    vit = {
+        "default_vars": ["a", "b"],
+        "image_size": (8, 4),
+        "patch_size": (2, 2),
+        "rope_scale": (1.0, 1.0),
+    }
+    ckpt = _save_checkpoint(tmp_path / "vit.pth", "LodeRunnerViT", vit)
+    entry = registry.get("model", "LodeRunnerViT")
+    explicit = {**vit, "image_size": [8, 4], "patch_size": [2, 2]}
+    from yoke.config.validate import model_args_differences, read_checkpoint_model
+
+    assert model_args_differences(entry, explicit, read_checkpoint_model(ckpt)[1]) == []
+    assert model_args_differences(entry, {**explicit, "image_size": [8, 8]}, vit) == [
+        "image_size"
+    ]
 
 
 def test_inspect_model_from_config(table_cfg: dict) -> None:

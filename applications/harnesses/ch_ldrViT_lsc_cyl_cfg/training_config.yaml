@@ -1,0 +1,104 @@
+# Config version of ../ch_ldrViT_lsc_cyl (train_ldrViT_2frame_lsc_cyl.py): a
+# 2-frame LodeRunnerViT trained on LSC (lsc240420) and Cylex (cx241203) at the
+# same time, over the material-based canonical PAGOSA channels. Each CSV row
+# (one study) overrides these values through its dotted columns. Validate with:
+#   yoke-config validate training_config.yaml
+#   yoke-config inspect-model training_config.yaml
+yoke_config: 1
+description: >-
+  2-frame LodeRunnerViT on LSC and Cylex over CANONICAL_FIELDS, with the
+  per-channel LpLoss, warmup EMA, and gradient clipping (Chicoma, DDP).
+
+data:
+  # Mixture weights are relative sampling probabilities. Weight 0 leaves a
+  # dataset out (not built, paths not checked), as --lsc_weight 0 does in the
+  # script harness, so a study column data.train.mixture.0.weight = 0 trains on
+  # Cylex alone. The validation split copies the weights.
+  train:
+    mixture:
+      - weight: 1.0
+        dataset: LSC_2frame_canonical_DataSet
+        args:
+          LSC_NPZ_DIR: /lustre/scratch5/exempt/artimis/data/lsc240420/
+          file_prefix_list: /usr/projects/artimis/mpmm/hickmank/github_yoke/applications/filelists/lsc240420_prefixes_train_80pct.txt
+          max_timeIDX_offset: 1
+          max_file_checks: 10
+          half_image: true
+          thermo_kinds: [density, energy, pressure]
+      - weight: 1.0
+        dataset: CYL_2frame_canonical_DataSet
+        args:
+          npz_dir: /lustre/scratch5/exempt/artimis/data/cx241203/
+          csv_filepath: /lustre/scratch5/exempt/artimis/mpmm/design_cx241203_MASTER.csv
+          file_prefix_list: /usr/projects/artimis/mpmm/hickmank/github_yoke/applications/filelists/cx241203_prefixes_train_80pct.txt
+          max_timeIDX_offset: 1
+          max_file_checks: 10
+          half_image: true
+          thermo_kinds: [density, energy, pressure]
+  validation:
+    like: train
+    set:
+      mixture.0.args.file_prefix_list: /usr/projects/artimis/mpmm/hickmank/github_yoke/applications/filelists/lsc240420_prefixes_validation_10pct.txt
+      mixture.1.args.file_prefix_list: /usr/projects/artimis/mpmm/hickmank/github_yoke/applications/filelists/cx241203_prefixes_validation_10pct.txt
+
+model:
+  name: LodeRunnerViT
+  # The script's make_model_args, with the smoke CSV's ViT sizes (embed 2304,
+  # 6 layers, 12 heads). attention_head_dim = embed_dim / num_attention_heads
+  # is written out (no expressions); the validator checks the product.
+  args:
+    default_vars: {const: CANONICAL_FIELDS}
+    image_size: [1120, 400]
+    patch_size: [10, 5]
+    embed_dim: 2304
+    num_heads: 8
+    num_attention_heads: 12
+    attention_head_dim: 192
+    num_layers: 6
+    rope_theta: 10000
+    rope_scale: [80, 224]
+    mlp_ratio: 1.0
+    concat_mlp: true
+    verbose: false
+    num_input_frames: 2
+    eps: 1.0e-7
+    bias: true
+  # Fine-tuning: set init.pretrained (a study column model.init.pretrained, or
+  # yoke-train --set) to a checkpoint of the same architecture, for example an
+  # LSC-only study's _ema.pth. Only its weights are loaded; the optimizer, LR
+  # schedule, EMA warmup, and epoch count start fresh.
+  init: {}
+
+# Per-channel L2 norm over (H, W): (B, C), averaged by the varchan datasteps.
+loss:
+  name: LpLoss
+  args: {d: 2, p: 2, method: abs, eps: 1.0e-4, reduction: none}
+
+training:
+  epoch_fn: train_DDP_loderunner_multidataset_epoch
+  optimizer:
+    name: AdamW
+    args: {lr: 1.0e-4, betas: [0.9, 0.999], eps: 1.0e-8, weight_decay: 0.01}
+  # lr above and anchor_lr here are the script's single --anchor_lr: a study
+  # sweeping the learning rate sets both columns.
+  scheduler:
+    name: CosineWithWarmupScheduler
+    args:
+      anchor_lr: 1.0e-4
+      warmup_steps: 100
+      terminal_steps: 1000
+      num_cycles: 0.5
+      min_fraction: 0.5
+  ema:
+    max_decay: 0.9999
+    inv_gamma: 1.0
+    power: 0.6666666666666666
+    update_after_step: 1000
+  grad_clip: 1.0
+  batch_size: 1          # channel maps differ between simulations
+  epochs: {total: 100, cycle: 3}
+  batches: {train: 200, val: 100, train_per_val: 4}
+
+execution:
+  device_type: cuda
+  num_workers: 2

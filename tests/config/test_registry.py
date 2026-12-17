@@ -12,6 +12,7 @@ import pkgutil
 import re
 from pathlib import Path
 
+import numpy as np
 import pytest
 import torch
 
@@ -118,6 +119,10 @@ def test_adapters_convert() -> None:
     assert array.tolist() == ["a", "b"]
     assert registry.INT_PAIR.convert([3, 4]) == (3, 4)
     assert registry.STR_ARRAY.to_yaml(array) == ["a", "b"]
+    assert registry._to_list({"a": (1, (2, 3)), "b": [np.array([4])]}) == {
+        "a": [1, [2, 3]],
+        "b": [[4]],
+    }
     assert registry.FLOAT_PAIR.to_yaml((0.9, 0.999)) == [0.9, 0.999]
 
 

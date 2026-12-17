@@ -1,0 +1,70 @@
+# Config version of ../ro_tpbf_mlp (train_tpbf_mlp.py): a SwiGLU MLP on one
+# k-fold split of the TPBF melt-pool table, on one CPU process. Each CSV row
+# (one study) overrides these values through its dotted columns, for example
+# data.train.args.fold. Validate with: yoke-config validate training_config.yaml
+yoke_config: 1
+description: >-
+  SwiGLU MLP predicting melt-pool size from TPBF process and material
+  parameters; one study is one k-fold split (CPU, rocinante).
+
+data:
+  train:
+    dataset: TabularCSV_DataSet
+    args:
+      # cp_files.txt copies the table from ../ro_tpbf_mlp into every study
+      # directory, where yoke-train runs, so this path is study-relative.
+      csv_path: ./tpbf_training_set_261105.csv
+      input_cols: [power_W, scan_speed_mps, sigma_m, S_wpct]
+      target_cols: [depth_um, width_um, fwhm_um, length_um]
+      log_cols: [S_wpct]
+      require_true: [melted]
+      stratify_col: stratum
+      n_folds: 5
+      fold: 0
+      split_seed: 0
+  # The held-out fold: the same arguments with split: holdout, so the two
+  # splits are exact complements with the training fold's normalization.
+  validation:
+    like: train
+    set: {args.split: holdout}
+
+model:
+  name: SwiGLU_mlp
+  args:
+    input_dim: 4          # = len(input_cols); checked by the validator
+    output_dim: 4         # = len(target_cols)
+    hidden_dims: [64, 64, 64]
+    residual: true
+    layer_norm: true
+    dropout: 0.0
+    input_layer_norm: false
+
+# Per-sample L2 norm of the z-scored error vector, shape (B, 1).
+loss:
+  name: VectorLpLoss
+  args: {p: 2, reduction: none}
+
+training:
+  epoch_fn: train_DDP_array_epoch
+  optimizer:
+    name: AdamW
+    args: {lr: 1.0e-3, betas: [0.9, 0.999], eps: 1.0e-8, weight_decay: 0.01}
+  # Stepped every batch. lr and anchor_lr are both 1e-3: there is no
+  # expression language, so a sweep over the LR sets both columns.
+  scheduler:
+    name: CosineWithWarmupScheduler
+    args:
+      anchor_lr: 1.0e-3
+      warmup_steps: 200
+      terminal_steps: 76   # 19 batches x total epochs; set per study
+      num_cycles: 0.5
+      min_fraction: 0.01
+  ema: null
+  grad_clip: null
+  batch_size: 4
+  epochs: {total: 4, cycle: 2}
+  batches: {train: 19, val: 5, train_per_val: 1}
+
+execution:
+  device_type: cpu
+  num_workers: 0

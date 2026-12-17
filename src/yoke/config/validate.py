@@ -101,7 +101,9 @@ _DATASET_KEYS = {
 }
 
 _MIXTURE_MEMBER_KEYS = {
-    "weight": Key(("number",), required=True, doc="Positive sampling weight."),
+    "weight": Key(
+        ("number",), required=True, doc="Sampling weight; 0 leaves the member out."
+    ),
     **_DATASET_KEYS,
 }
 
@@ -659,17 +661,29 @@ def _check_dataset_spec(
             continue
         _check_mapping(member, _MIXTURE_MEMBER_KEYS, where, errors)
         weight = member.get("weight")
-        if _type_name(weight) in ("int", "number") and weight <= 0:
-            # MixedDataSet rejects zero weights; leaving the member out is the
-            # way to drop a dataset.
+        if _type_name(weight) in ("int", "number") and weight < 0:
             errors.append(
                 ConfigError(
                     f"{where}.weight",
                     "constraint",
-                    "Mixture weights must be positive.",
-                    "Remove the member instead of giving it weight 0.",
+                    "Mixture weights must not be negative.",
+                    "Use a weight >= 0; weight 0 leaves the member out.",
                 )
             )
+    # Weight 0 leaves a member out (it is not built, and its paths are not
+    # checked), as ``--lsc_weight 0`` does in the script harnesses. At least one
+    # member must remain.
+    weights = [m.get("weight") for m in members if isinstance(m, Mapping)]
+    numbers = [w for w in weights if _type_name(w) in ("int", "number")]
+    if members and len(numbers) == len(members) and not any(w > 0 for w in numbers):
+        errors.append(
+            ConfigError(
+                f"{path}.mixture",
+                "constraint",
+                "Every mixture member has weight 0, so there is no data.",
+                "Give at least one member a weight > 0.",
+            )
+        )
 
 
 def _check_model(model: Mapping[str, Any], errors: list[ConfigError]) -> None:
@@ -756,6 +770,8 @@ class _Use:
         name_path (str): Dotted path of the name.
         args_path (str): Dotted path of its args.
         args (object): The args value (usually a mapping).
+        active (bool): ``False`` for a mixture member with weight 0, which is
+            not built and whose paths are not checked.
     """
 
     kind: str
@@ -763,6 +779,7 @@ class _Use:
     name_path: str
     args_path: str
     args: object
+    active: bool = True
 
 
 def _component_uses(data: Mapping) -> list[_Use]:
@@ -798,6 +815,7 @@ def _component_uses(data: Mapping) -> list[_Use]:
                             f"{path}.dataset",
                             f"{path}.args",
                             member.get("args", {}),
+                            active=member.get("weight") != 0,
                         )
                     )
     blocks = [("model", "model", data.get("model")), ("loss", "loss", data.get("loss"))]
@@ -1236,7 +1254,7 @@ def _check_paths(data: Mapping, uses: list[_Use], errors: list[ConfigError]) -> 
         errors (list[ConfigError]): Collector for problems found.
     """
     for use in uses:
-        if use.kind == "dataset" and isinstance(use.args, Mapping):
+        if use.kind == "dataset" and use.active and isinstance(use.args, Mapping):
             _check_dataset_paths(use, registry.get("dataset", use.name), errors)
 
     model = data["model"]
@@ -1455,9 +1473,7 @@ def json_schema() -> dict:
             "allOf": _name_switch("dataset", "dataset", "args"),
         },
     )
-    mixture["properties"]["mixture"]["items"]["properties"]["weight"].update(
-        exclusiveMinimum=0
-    )
+    mixture["properties"]["mixture"]["items"]["properties"]["weight"].update(minimum=0)
     mixture["properties"]["mixture"]["items"]["properties"]["dataset"]["enum"] = (
         registry.names("dataset")
     )

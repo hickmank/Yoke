@@ -154,7 +154,7 @@ class Adapter:
 
 
 def _to_list(value: object) -> object:
-    """Convert tuples and arrays (recursively) to lists.
+    """Convert tuples and arrays to lists, recursing into lists and dicts.
 
     Args:
         value (object): A value.
@@ -166,6 +166,8 @@ def _to_list(value: object) -> object:
         return value.tolist()
     if isinstance(value, list | tuple):
         return [_to_list(item) for item in value]
+    if isinstance(value, dict):
+        return {key: _to_list(item) for key, item in value.items()}
     return value
 
 

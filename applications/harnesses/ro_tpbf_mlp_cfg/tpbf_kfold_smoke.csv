@@ -1,0 +1,6 @@
+studyIDX,data.train.args.fold,data.train.args.split_seed,training.epochs.total,training.epochs.cycle,training.scheduler.args.terminal_steps,training.batches.train_per_val,model.args.hidden_dims,training.optimizer.args.weight_decay,PARTITION,QOS,WALLTIME,RESERVATION_OPT,allocation
+# Smoke tests on the debug partition, as in ../ro_tpbf_mlp/tpbf_kfold_smoke.csv:
+# 4 epochs in 2 cycles, so each row exercises one continuation resubmit. Dotted
+# columns override training_config.yaml; the others fill training_slurm.tmpl.
+901,0,0,4,2,76,1,"[64, 64, 64]",0.01,debug,debug,00:30:00,--reservation=debug,xd
+902,1,1,4,2,76,1,"[64, 64, 64]",0.01,debug,debug,00:30:00,--reservation=debug,xd
