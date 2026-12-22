@@ -7,6 +7,7 @@ DiffusionLodeRunner model using denoising score matching objective.
 import torch
 import torch.distributed as dist
 
+
 ####################################
 # Training on a Datastep
 ####################################
@@ -53,15 +54,16 @@ def train_diffusion_loderunner_datastep(
     lead_times = lead_times.to(torch.float32).to(device, non_blocking=True)
     tau = tau.to(torch.float32).to(device, non_blocking=True)
 
-    # Make channel indices for all 8 variables (0-7) for both input and output
-    vars = torch.tensor([0, 1, 2, 3, 4, 5, 6, 7]).to(device, non_blocking=True)
+    # Channel indices for the conditioning input and the predicted output
+    in_vars = in_vars.to(device, non_blocking=True)
+    out_vars = out_vars.to(device, non_blocking=True)
 
     # Forward pass: predict noise
     noise_pred = model(
         x=x,
         y_tau=y_tau,
-        in_vars=vars,
-        out_vars=vars,
+        in_vars=in_vars,
+        out_vars=out_vars,
         lead_times=lead_times,
         diffusion_time=tau,
     )
@@ -121,15 +123,16 @@ def train_DDP_diffusion_loderunner_datastep(
     lead_times = lead_times.to(torch.float32).to(device, non_blocking=True)
     tau = tau.to(torch.float32).to(device, non_blocking=True)
 
-    # Make channel indices for all 8 variables (0-7) for both input and output
-    vars = torch.tensor([0, 1, 2, 3, 4, 5, 6, 7]).to(device, non_blocking=True)
+    # Channel indices for the conditioning input and the predicted output
+    in_vars = in_vars.to(device, non_blocking=True)
+    out_vars = out_vars.to(device, non_blocking=True)
 
     # Forward pass: predict noise
     noise_pred = model(
         x=x,
         y_tau=y_tau,
-        in_vars=vars,
-        out_vars=vars,
+        in_vars=in_vars,
+        out_vars=out_vars,
         lead_times=lead_times,
         diffusion_time=tau,
     )
@@ -342,16 +345,18 @@ if __name__ == "__main__":
     print(f"\nUsing device: {device}")
 
     # Define variables for LSC dataset
-    in_vars = np.array([
-        "density_case",
-        "density_cushion",
-        "density_maincharge",
-        "density_outside_air",
-        "density_striker",
-        "density_throw",
-        "Uvelocity",
-        "Wvelocity",
-    ])
+    in_vars = np.array(
+        [
+            "density_case",
+            "density_cushion",
+            "density_maincharge",
+            "density_outside_air",
+            "density_striker",
+            "density_throw",
+            "Uvelocity",
+            "Wvelocity",
+        ]
+    )
     out_vars = in_vars  # Same variables for input and output
 
     # Create dataset

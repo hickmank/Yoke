@@ -1,31 +1,40 @@
-"""Train a Gaussian-Difference Policy network using DDP."""
+"""DDP training harness for the Gaussian policy CNN on lsc240420.
 
-import os
-import time
+Thin wrapper around :class:`yoke.harnesses.trainer.HarnessTrainer`. This study
+trains :class:`~yoke.models.policyCNNmodules.gaussian_policyCNN` on the layered
+shaped-charge design problem, with two study-specific behaviors expressed
+through the trainer's injection points:
+
+- A **bespoke ``model_builder``** owns the freeze schedule: a fresh run freezes
+  every parameter and then unfreezes the eight named sub-blocks (everything
+  except the covariance head ``cov_mlp``); a continuation reload freezes
+  ``cov_mlp`` only. It also returns the restored optimizer on continuation.
+- A **custom ``optimizer_builder``** builds AdamW with per-block parameter groups
+  whose base learning rates are scaled per sub-block (the cosine scheduler then
+  scales all groups together).
+
+The ``blocks`` list is forwarded to ``train_lsc_policy_epoch`` via
+``epoch_kwargs`` for per-block gradient-norm monitoring.
+"""
+
 import argparse
+import os
+
 import torch
-import torch.nn as nn
-import torch.distributed as dist
-from torch.nn.parallel import DistributedDataParallel as DDP
 
-from yoke.models.policyCNNmodules import DifferenceMVN
-from yoke.models.policyCNNmodules import gaussian_Image2VectorCNN
 from yoke.datasets.lsc_dataset import LSC_hfield_policy_DataSet
-from yoke.utils.training.epoch.lsc_policy import train_lsc_policy_epoch
-from yoke.harnesses.base import HarnessStudy
-from yoke.utils.dataload import make_distributed_dataloader
-from yoke.utils.checkpointing import load_model_and_optimizer
-from yoke.utils.checkpointing import save_model_and_optimizer
-from yoke.lr_schedulers import CosineWithWarmupScheduler
+from yoke.harnesses.trainer import HarnessTrainer
 from yoke.helpers import cli
-
+from yoke.lr_schedulers import CosineWithWarmupScheduler
+from yoke.models.policyCNNmodules import gaussian_policyCNN
+from yoke.utils.checkpointing import load_model_and_optimizer
+from yoke.utils.training.epoch.lsc_policy import train_lsc_policy_epoch
 
 #############################################
 # Inputs
 #############################################
-descr_str = (
-    "Uses DDP to train Gaussian-difference policy architecture."
-)
+descr_str = "Uses DDP to train Gaussian policy architecture."
+
 parser = argparse.ArgumentParser(
     prog="Gaussian-difference Policy Training",
     description=descr_str,
@@ -36,133 +45,82 @@ parser = cli.add_filepath_args(parser=parser)
 parser = cli.add_training_args(parser=parser)
 parser = cli.add_cosine_lr_scheduler_args(parser=parser)
 
-norm_dir = "/usr/projects/artimis/mpmm/hickmank/policy_yoke/applications/normalization/"
-parser.add_argument(
-    "--norm_file",
-    action="store",
-    type=str,
-    default=norm_dir + "lsc240420_Bspline_norms.npz",
-    help="NPZ file containing dataset normalizations.",
-)
+#############################################
+# Study-specific constants
+#############################################
+# Model arguments for dynamic reconstruction on continuation.
+MODEL_ARGS = {
+    "img_size": (1, 1120, 800),
+    "input_vector_size": 28,
+    "output_dim": 28,
+    "min_variance": 1e-6,
+    "features": 12,
+    "depth": 15,
+    "kernel": 3,
+    "img_embed_dim": 32,
+    "vector_embed_dim": 32,
+    "size_reduce_threshold": (16, 16),
+    "vector_feature_list": (16, 64, 64, 16),
+    "output_feature_list": (16, 64, 64, 16),
+}
 
-parser.add_argument(
-    "--mvn_target_ckpt",
-    action="store",
-    type=str,
-    default="./mvn_target.pth",
-    help="Checkpoint file for the MVN network to analyze target.",
-)
+# Base learning rate for the per-block parameter groups.
+BASE_LR = 1e-2
 
-parser.add_argument(
-    "--mvn_state_ckpt",
-    action="store",
-    type=str,
-    default="./mvn_state.pth",
-    help="Checkpoint file for the MVN network to analyze current state.",
-)
+# Sub-blocks that are unfrozen on a fresh run (everything except ``cov_mlp``),
+# each paired with a name-matcher used for gradient-norm monitoring in the epoch
+# function. The per-block LR multiplier scales ``BASE_LR`` in the optimizer.
+BLOCK_LR_MULTIPLIERS = {
+    "mean_mlp": 1.0,
+    "vector_mlp": 2.0,
+    "lin_embed_h1": 10.0,
+    "lin_embed_h2": 10.0,
+    "reduceH1": 5.0,
+    "interpH1": 25.0,
+    "reduceH2": 5.0,
+    "interpH2": 25.0,
+}
 
-
-def setup_distributed() -> tuple[int, int, int, torch.device]:
-    """Sets up distributed training using PyTorch DDP."""
-    # ----- 1) Basic setup & environment variables -----
-    # Rely on Slurm variables: SLURM_PROCID, SLURM_NTASKS, SLURM_LOCALID, etc.
-    rank = int(os.environ["SLURM_PROCID"])  # global rank
-    world_size = int(os.environ["SLURM_NTASKS"])  # total number of processes
-    local_rank = int(os.environ["SLURM_LOCALID"])  # local rank (GPU index on this node)
-
-    master_addr = os.environ["MASTER_ADDR"]
-    master_port = os.environ["MASTER_PORT"]
-
-    print("============================", flush=True)
-    print(f"[Rank {rank}] DDP setup, master_addr: {master_addr}", flush=True)
-    print(f"[Rank {rank}] DDP setup, master_port: {master_port}", flush=True)
-    print(f"[Rank {rank}] DDP setup, rank: {rank}", flush=True)
-    print(f"[Rank {rank}] DDP setup, local_rank: {local_rank}", flush=True)
-    print(f"[Rank {rank}] DDP setup, world_size: {world_size}", flush=True)
-    print("============================", flush=True)
-
-    # ----- 2) Set the current GPU device for this process -----
-    device = torch.device(f"cuda:{local_rank}")
-    torch.cuda.set_device(device)
-
-    # ----- 3) Initialize the process group -----
-    dist.init_process_group(
-        backend="nccl",
-        init_method=f"tcp://{master_addr}:{master_port}",
-        world_size=world_size,
-        rank=rank,
-        device_id=device,
-    )
-
-    return rank, world_size, local_rank, device
+# (label, matcher) pairs forwarded to the epoch function for gradient logging.
+BLOCKS = [
+    ("mean head", lambda n: n.startswith("mean_mlp")),
+    ("vector MLP", lambda n: n.startswith("vector_mlp")),
+    ("h1 embed", lambda n: n.startswith("lin_embed_h1")),
+    ("h2 embed", lambda n: n.startswith("lin_embed_h2")),
+    ("CNN-H1 reduce", lambda n: n.startswith("reduceH1")),
+    ("CNN-H1 interp", lambda n: n.startswith("interpH1")),
+    ("CNN-H2 reduce", lambda n: n.startswith("reduceH2")),
+    ("CNN-H2 interp", lambda n: n.startswith("interpH2")),
+]
 
 
-def cleanup_distributed() -> None:
-    """Cleans up distributed training using PyTorch DDP."""
-    # ----- 8) Clean up (optional) -----
-    dist.destroy_process_group()
+def build_model(
+    args: argparse.Namespace, device: torch.device
+) -> tuple[torch.nn.Module, dict, type, int, torch.optim.Optimizer | None]:
+    """Build the policy model with its freeze schedule (fresh or continuation).
 
+    On a fresh run this freezes all parameters, then unfreezes the eight
+    trainable sub-blocks (everything except the covariance head ``cov_mlp``) and
+    returns ``None`` for the optimizer so the trainer builds the per-block
+    optimizer via :func:`build_optimizer`. On continuation it reloads the model
+    and optimizer from ``args.checkpoint`` and freezes ``cov_mlp``.
 
-def main(
-        args: argparse.Namespace,
-        rank: int,
-        world_size: int,
-        local_rank: int,
-        device: torch.device
-        ) -> None:
-    """Main function for training a Gaussian Policy network using DDP."""
-    #############################################
-    # Process Inputs
-    #############################################
-    # Study ID
-    studyIDX = args.studyIDX
+    Args:
+        args (argparse.Namespace): Parsed command-line arguments.
+        device (torch.device): Device to place the model (and reloaded optimizer
+            state) on.
 
-    # Data Paths
-    design_file = os.path.abspath(args.LSC_DESIGN_DIR + args.design_file)
-    train_filelist = args.FILELIST_DIR + args.train_filelist
-    validation_filelist = args.FILELIST_DIR + args.validation_filelist
+    Returns:
+        tuple: ``(model, model_args, model_class, starting_epoch, optimizer)``.
+    """
+    available_models = {"gaussian_policyCNN": gaussian_policyCNN}
 
-    # LR-schedule Parameters
-    anchor_lr = args.anchor_lr
-    num_cycles = args.num_cycles
-    min_fraction = args.min_fraction
-    terminal_steps = args.terminal_steps
-    warmup_steps = args.warmup_steps
-
-    # Number of workers controls how batches of data are prefetched and,
-    # possibly, pre-loaded onto GPUs. If the number of workers is large they
-    # will swamp memory and jobs will fail.
-    num_workers = args.num_workers
-
-    # Epoch Parameters
-    batch_size = args.batch_size
-    total_epochs = args.total_epochs
-    cycle_epochs = args.cycle_epochs
-    train_batches = args.train_batches
-    val_batches = args.val_batches
-    train_per_val = args.TRAIN_PER_VAL
-    trn_rcrd_filename = args.trn_rcrd_filename
-    val_rcrd_filename = args.val_rcrd_filename
-    CONTINUATION = args.continuation
-    checkpoint = args.checkpoint
-
-    # Dictionary of available models.
-    available_models = {
-        "gaussian_Image2VectorCNN": gaussian_Image2VectorCNN,
-        "DifferenceMVN": DifferenceMVN
-    }
-
-    #############################################
-    # Load Model for Continuation (Rank 0 only)
-    #############################################
-    # Wait to move model to GPU until after the checkpoint load. Then
-    # explicitly move model and optimizer state to GPU.
-    if CONTINUATION:
+    if getattr(args, "continuation", False):
         model, optimizer, starting_epoch = load_model_and_optimizer(
-            checkpoint,
+            args.checkpoint,
             optimizer_class=torch.optim.AdamW,
             optimizer_kwargs={
-                "lr": 1e-3,
+                "lr": BASE_LR,
                 "betas": (0.9, 0.999),
                 "eps": 1e-08,
                 "weight_decay": 0.01,
@@ -170,92 +128,77 @@ def main(
             available_models=available_models,
             device=device,
         )
-
+        # Freeze the covariance head for continuation.
+        for param in model.cov_mlp.parameters():
+            param.requires_grad = False
         print("Model state loaded for continuation.")
-    else:
-        # Initialize model and optimizer state.
-        # If not continuing, set starting_epoch to 0.
-        starting_epoch = 0
-        model = DifferenceMVN.from_two_gaussian_checkpoints(
-            args.mvn_target_ckpt,
-            args.mvn_state_ckpt,
-            device=device,
-        )
+        return model, MODEL_ARGS, gaussian_policyCNN, starting_epoch, optimizer
 
-        # Move model to GPU before instantiating optimizer and DDP.
-        model.to(device)
+    # Fresh construction.
+    model = gaussian_policyCNN(**MODEL_ARGS)
+    model.to(device)
 
-        # Instantiate optimizer and move state to GPU.
-        optimizer = torch.optim.AdamW(
-            model.parameters(),
-            lr=1e-03,
-            betas=(0.9, 0.999),
-            eps=1e-08,
-            weight_decay=0.01,
-        )
+    # Freeze everything, then unfreeze the trainable sub-blocks.
+    for param in model.parameters():
+        param.requires_grad = False
+    for _, matcher in BLOCKS:
+        for name, param in model.named_parameters():
+            if matcher(name):
+                param.requires_grad = True
 
-        for state in optimizer.state.values():
-            for key, value in state.items():
-                if isinstance(value, torch.Tensor):
-                    state[key] = value.to(device)
+    return model, MODEL_ARGS, gaussian_policyCNN, 0, None
 
-    # Save model args
-    # The args to rebuild it later are the args of its two subnets:
-    diff_mvn_args = {
-        "mvn1_args": model.mvn1.__dict__.get("config", None),
-        "mvn2_args": model.mvn2.__dict__.get("config", None),
+
+def build_optimizer(
+    model: torch.nn.Module, args: argparse.Namespace
+) -> torch.optim.AdamW:
+    """Build AdamW with per-block parameter groups (fresh run only).
+
+    Each unfrozen sub-block gets its own parameter group with a learning rate of
+    ``BASE_LR`` scaled by the block's multiplier. Weight decay is disabled to
+    match the study's mean-head-only fine-tuning recipe.
+
+    Args:
+        model (torch.nn.Module): Freshly constructed model (pre-DDP-wrap).
+        args (argparse.Namespace): Parsed command-line arguments.
+
+    Returns:
+        torch.optim.AdamW: The optimizer with per-block parameter groups.
+    """
+    param_groups = [
+        {
+            "params": getattr(model, block).parameters(),
+            "lr": BASE_LR * multiplier,
         }
-
-    #############################################
-    # Initialize Loss
-    #############################################
-    # Use `reduction='none'` so loss on each sample in batch can be recorded.
-    loss_fn = nn.MSELoss(reduction="none")
-
-    #############################################
-    # Move Model to DistributedDataParallel
-    #############################################
-    model = DDP(model, device_ids=[local_rank], output_device=local_rank)
-
-    #############################################
-    # Learning Rate Scheduler
-    #############################################
-    if starting_epoch == 0:
-        last_epoch = -1
-    else:
-        last_epoch = train_batches * (starting_epoch - 1)
-
-    # Scale the anchor LR by global batchsize
-    #
-    # # For multi-node
-    #lr_scale = np.sqrt(float(Ngpus) * float(Knodes) * float(batch_size))
-    #original_batchsize = 40.0  # 1 node, 4 gpus, 10 samples/gpu
-    #ddp_anchor_lr = anchor_lr * lr_scale / original_batchsize
-    #
-    # For single node
-    ddp_anchor_lr = anchor_lr
-
-    LRsched = CosineWithWarmupScheduler(
-        optimizer,
-        anchor_lr=ddp_anchor_lr,
-        terminal_steps=terminal_steps,
-        warmup_steps=warmup_steps,
-        num_cycles=num_cycles,
-        min_fraction=min_fraction,
-        last_epoch=last_epoch,
+        for block, multiplier in BLOCK_LR_MULTIPLIERS.items()
+    ]
+    return torch.optim.AdamW(
+        params=param_groups,
+        betas=(0.9, 0.999),
+        eps=1e-08,
+        weight_decay=0.0,
     )
 
-    #############################################
-    # Data Initialization (Distributed Dataloader)
-    #############################################
+
+def build_dataset(args: argparse.Namespace) -> tuple[object, object]:
+    """Build the train/validation policy datasets.
+
+    Args:
+        args (argparse.Namespace): Parsed command-line arguments.
+
+    Returns:
+        tuple: ``(train_dataset, val_dataset)``.
+    """
+    design_file = os.path.abspath(args.LSC_DESIGN_DIR + args.design_file)
+    train_filelist = args.FILELIST_DIR + args.train_filelist
+    validation_filelist = args.FILELIST_DIR + args.validation_filelist
+
     train_dataset = LSC_hfield_policy_DataSet(
         args.LSC_NPZ_DIR,
         filelist=train_filelist,
         design_file=design_file,
         half_image=False,
         field_list=["density_throw"],
-        include_time=True,
-        norm_file=args.norm_file,
     )
     val_dataset = LSC_hfield_policy_DataSet(
         args.LSC_NPZ_DIR,
@@ -263,112 +206,43 @@ def main(
         design_file=design_file,
         half_image=False,
         field_list=["density_throw"],
-        include_time=True,
-        norm_file=args.norm_file,
     )
+    return train_dataset, val_dataset
 
-    # NOTE: For DDP the batch_size is the per-GPU batch_size!!!
-    train_dataloader = make_distributed_dataloader(
-        train_dataset,
-        batch_size,
-        shuffle=True,
-        num_workers=num_workers,
-        rank=rank,
-        world_size=world_size,
-    )
-    val_dataloader = make_distributed_dataloader(
-        val_dataset,
-        batch_size,
-        shuffle=False,
-        num_workers=num_workers,
-        rank=rank,
-        world_size=world_size,
-    )
 
-    #############################################
-    # Training Loop (Modified for DDP)
-    #############################################
-    # Train Model
-    print("Training Model . . .")
-    starting_epoch += 1
-    ending_epoch = min(starting_epoch + cycle_epochs, total_epochs + 1)
+def build_scheduler(
+    optimizer: object, args: argparse.Namespace, last_epoch: int
+) -> CosineWithWarmupScheduler:
+    """Build the cosine-with-warmup LR scheduler.
 
-    TIME_EPOCH = True
-    for epochIDX in range(starting_epoch, ending_epoch):
-        train_sampler = train_dataloader.sampler
-        train_sampler.set_epoch(epochIDX)
+    Args:
+        optimizer (object): Optimizer the scheduler wraps.
+        args (argparse.Namespace): Parsed command-line arguments.
+        last_epoch (int): Scheduler ``last_epoch`` for continuation.
 
-        # For timing epochs
-        if TIME_EPOCH:
-            # Synchronize before starting the timer
-            dist.barrier()  # Ensure that all nodes sync
-            torch.cuda.synchronize(device)  # Ensure GPUs on each node sync
-            # Time each epoch and print to stdout
-            startTime = time.time()
-
-        # Train and Validate
-        train_diffMVN_policy_epoch(
-            training_data=train_dataloader,
-            validation_data=val_dataloader,
-            num_train_batches=train_batches,
-            num_val_batches=val_batches,
-            model=model,
-            optimizer=optimizer,
-            loss_fn=loss_fn,
-            LRsched=LRsched,
-            epochIDX=epochIDX,
-            train_per_val=train_per_val,
-            train_rcrd_filename=trn_rcrd_filename,
-            val_rcrd_filename=val_rcrd_filename,
-            device=device,
-            rank=rank,
-            world_size=world_size,
-        )
-
-        if TIME_EPOCH:
-            # Synchronize before stopping the timer
-            torch.cuda.synchronize(device)  # Ensure GPUs on each node sync
-            dist.barrier()  # Ensure that all nodes sync
-            # Time each epoch and print to stdout
-            endTime = time.time()
-
-        epoch_time = (endTime - startTime) / 60
-
-        # Print Summary Results
-        if rank == 0:
-            print(f"Completed epoch {epochIDX}...", flush=True)
-            print(f"Epoch time (minutes): {epoch_time:.2f}", flush=True)
-
-    # Save model and optimizer state in hdf5
-    chkpt_name_str = f'study{studyIDX:03d}_modelState_epoch{epochIDX:04d}.pth'
-    new_chkpt_path = os.path.join("./", chkpt_name_str)
-
-    save_model_and_optimizer(
-        model,
+    Returns:
+        CosineWithWarmupScheduler: The learning-rate scheduler.
+    """
+    return CosineWithWarmupScheduler(
         optimizer,
-        epochIDX,
-        new_chkpt_path,
-        model_class=DifferenceMVN,
-        model_args=diff_mvn_args
+        anchor_lr=args.anchor_lr,
+        terminal_steps=args.terminal_steps,
+        warmup_steps=args.warmup_steps,
+        num_cycles=args.num_cycles,
+        min_fraction=args.min_fraction,
+        last_epoch=last_epoch,
     )
-
-    if rank == 0:
-        #############################################
-        # Continue if Necessary
-        #############################################
-        FINISHED_TRAINING = epochIDX + 1 > total_epochs
-        if not FINISHED_TRAINING:
-            new_slurm_file = HarnessStudy.continuation_setup(
-                new_chkpt_path, studyIDX, last_epoch=epochIDX
-            )
-            os.system(f"sbatch {new_slurm_file}")
 
 
 if __name__ == "__main__":
     args = parser.parse_args()
 
-    rank, world_size, local_rank, device = setup_distributed()
-
-    main(args, rank, world_size, local_rank, device)
-
-    cleanup_distributed()
+    HarnessTrainer(
+        args,
+        model_builder=build_model,
+        dataset_builder=build_dataset,
+        epoch_fn=train_lsc_policy_epoch,
+        optimizer_builder=build_optimizer,
+        scheduler_builder=build_scheduler,
+        epoch_kwargs={"blocks": BLOCKS},
+    ).run()

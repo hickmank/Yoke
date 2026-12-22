@@ -36,8 +36,11 @@ navigable and follows consistent design principles.
    :maxdepth: 2
    :caption: Concepts
 
+   agent_skills
    harnesses
    start_study
+   evaluate_study
+   harness_trainer
    plot_loss
    loderunner_animate
    prediction_modes

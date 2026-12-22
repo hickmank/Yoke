@@ -2,10 +2,43 @@
 
 import argparse
 import os
+import warnings
 
 
 # Set the yoke root path relative to this file for usage in defaults below.
 YOKE_PATH = os.path.join(os.path.dirname(__file__), "../../..")
+
+
+class _DeprecatedMultiGPUAction(argparse.Action):
+    """Argparse action that warns and ignores the deprecated ``--multigpu`` flag.
+
+    Vanilla :class:`torch.nn.DataParallel` training is deprecated in favor of
+    DDP. The flag is kept parseable so existing ``@``-input files do not break,
+    but it is now a no-op targeted for **hard removal in December 2026**.
+    """
+
+    def __init__(self, option_strings: list[str], dest: str, **kwargs: object) -> None:
+        """Force the action to behave like ``store_true`` with a ``False`` default."""
+        kwargs["nargs"] = 0
+        kwargs.setdefault("default", False)
+        super().__init__(option_strings, dest, **kwargs)
+
+    def __call__(
+        self,
+        parser: argparse.ArgumentParser,
+        namespace: argparse.Namespace,
+        values: object,
+        option_string: str | None = None,
+    ) -> None:
+        """Warn about deprecation and leave the destination at ``False``."""
+        warnings.warn(
+            "--multigpu is deprecated and ignored; vanilla DataParallel training "
+            "has been replaced by DDP. This flag will be removed in December "
+            "2026.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        setattr(namespace, self.dest, False)
 
 
 def add_default_args(parser: argparse.ArgumentParser = None) -> argparse.ArgumentParser:
@@ -169,8 +202,12 @@ def add_computing_args(parser: argparse.ArgumentParser) -> argparse.ArgumentPars
     """
     parser.add_argument(
         "--multigpu",
-        action="store_true",
-        help="Supports multiple GPUs on a single node.",
+        action=_DeprecatedMultiGPUAction,
+        help=(
+            "DEPRECATED (no-op): vanilla DataParallel training has been replaced "
+            "by DDP. Kept parseable for existing @-input files; ignored with a "
+            "warning and slated for removal in December 2026."
+        ),
     )
     parser.add_argument(
         "--Ngpus", action="store", type=int, default=1, help="Number of GPUs per node."
@@ -401,6 +438,16 @@ def add_training_args(parser: argparse.ArgumentParser) -> argparse.ArgumentParse
         default=(1120, 400),
         help="Rescaled image will be padded or cropped to this size.",
     )
+    parser.add_argument(
+        "--preflight",
+        action="store_true",
+        help=(
+            "Check the harness wiring on the CPU and exit: build the dataset, "
+            "model, and loss, push one batch through one evaluation datastep, "
+            "and print a report. No training, checkpoints, or resubmission. "
+            "Run as: python <train_script> @<input file> --preflight"
+        ),
+    )
     return parser
 
 
@@ -613,6 +660,14 @@ def add_plot_loss_args(parser: argparse.ArgumentParser) -> argparse.ArgumentPars
         "-P",
         action="store_true",
         help="If run is still training throw out last training CSV.",
+    )
+    parser.add_argument(
+        "--dataset",
+        action="store",
+        type=str,
+        default=None,
+        help="Plot only records tagged with this dataset (e.g. lsc, cyl). "
+        "Requires 4-column records from a multi-dataset epoch function.",
     )
     parser.add_argument(
         "--savedir",
