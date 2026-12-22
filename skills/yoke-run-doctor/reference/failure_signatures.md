@@ -135,8 +135,10 @@ any resubmission is run by the user.
      Look at the end of that cycle's `.out`/`.err` for `sbatch: error`.
      Compute nodes at some sites can't submit, or the account is out of hours.
   3. `--submissionType` mismatch: a shell-submitted study resubmits with
-     `sbatch` unless its input file passes `--submissionType shell` (known
-     issue 4 in `dev_plans/known_issues_from_skills_work.md`).
+     `sbatch` unless its input file passes `--submissionType shell`.
+     `yoke-start-study` writes the flag into the input files for studies
+     created from 2026-12-15; older study directories may lack it (check
+     the study's `training_input.tmpl`).
 - **Propose:** fix the cause, then give the user the command to submit the
   existing restart script: `cd runs/study_NNN && sbatch
   studyNNN_restart_training_epochMMMM.slurm`.
@@ -183,6 +185,24 @@ command; do not run it, because it writes files inside `runs/`.
   train/validation split that differs in kind.
 - **Propose:** a smaller model, more data, or regularization (weight decay);
   check the split by simulation.
+
+### Loss jumps or plateaus at every cycle boundary
+
+- **Shows:** the loss curve bumps up or flattens at the first epoch of each
+  continuation job (every `cycle_epochs`), and a logged LR restarts at the
+  warmup value instead of continuing to fall.
+- **Cause:** the LR scheduler restarting its warmup on continuation. Yoke
+  had this bug until it was fixed on 2026-12-15 (branch `lr_sched_bugfix`,
+  PR #120). A run whose yoke install
+  predates the fix, and that ran more than one cycle, trained with a sawtooth
+  LR. Check the install date or commit, and whether
+  `src/yoke/lr_schedulers.py` still uses `_step_count` in `get_lr`.
+- **Propose:** update yoke, then restart from the last checkpoint. The
+  checkpoint epoch is enough for the fixed code to put the LR back at the
+  right point on the schedule. As a workaround on an old install, use one
+  cycle per study (`cycle_epochs >= total_epochs`). If the bug is fixed and
+  the bumps remain, look at the per-job data shuffling or EMA restore
+  instead.
 
 ### Loss scale looks "wrong"
 
