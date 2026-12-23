@@ -3,6 +3,6 @@ studyIDX,KNODES,NGPUS,data.train.mixture.0.weight,data.train.mixture.1.weight,ex
 # joint (1), LSC only (2), and CYL only (3). Weight 0 leaves a dataset out.
 # Dotted columns override training_config.yaml; the others fill
 # training_slurm.tmpl.
-1,1,4,1.0,1.0,2,200,100,1.0e-4,1.0e-4,y26_artimis-test_g
-2,1,4,1.0,0.0,2,200,100,1.0e-4,1.0e-4,y26_artimis-test_g
-3,1,4,0.0,1.0,2,200,100,1.0e-4,1.0e-4,y26_artimis-test_g
+1,1,4,1.0,1.0,2,200,100,1.0e-4,1.0e-4,y27_artimis_fmod_g
+2,1,4,1.0,0.0,2,200,100,1.0e-4,1.0e-4,y27_artimis_fmod_g
+3,1,4,0.0,1.0,2,200,100,1.0e-4,1.0e-4,y27_artimis_fmod_g

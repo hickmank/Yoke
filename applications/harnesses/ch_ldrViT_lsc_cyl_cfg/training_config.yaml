@@ -20,7 +20,7 @@ data:
         dataset: LSC_2frame_canonical_DataSet
         args:
           LSC_NPZ_DIR: /lustre/scratch5/exempt/artimis/data/lsc240420/
-          file_prefix_list: /usr/projects/artimis/mpmm/hickmank/github_yoke/applications/filelists/lsc240420_prefixes_train_80pct.txt
+          file_prefix_list: /usr/projects/artimis/mpmm/hickmank/yoke/applications/filelists/lsc240420_prefixes_train_80pct.txt
           max_timeIDX_offset: 1
           max_file_checks: 10
           half_image: true
@@ -30,7 +30,7 @@ data:
         args:
           npz_dir: /lustre/scratch5/exempt/artimis/data/cx241203/
           csv_filepath: /lustre/scratch5/exempt/artimis/mpmm/design_cx241203_MASTER.csv
-          file_prefix_list: /usr/projects/artimis/mpmm/hickmank/github_yoke/applications/filelists/cx241203_prefixes_train_80pct.txt
+          file_prefix_list: /usr/projects/artimis/mpmm/hickmank/yoke/applications/filelists/cx241203_prefixes_train_80pct.txt
           max_timeIDX_offset: 1
           max_file_checks: 10
           half_image: true
@@ -38,8 +38,8 @@ data:
   validation:
     like: train
     set:
-      mixture.0.args.file_prefix_list: /usr/projects/artimis/mpmm/hickmank/github_yoke/applications/filelists/lsc240420_prefixes_validation_10pct.txt
-      mixture.1.args.file_prefix_list: /usr/projects/artimis/mpmm/hickmank/github_yoke/applications/filelists/cx241203_prefixes_validation_10pct.txt
+      mixture.0.args.file_prefix_list: /usr/projects/artimis/mpmm/hickmank/yoke/applications/filelists/lsc240420_prefixes_validation_10pct.txt
+      mixture.1.args.file_prefix_list: /usr/projects/artimis/mpmm/hickmank/yoke/applications/filelists/cx241203_prefixes_validation_10pct.txt
 
 model:
   name: LodeRunnerViT
