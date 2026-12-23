@@ -12,9 +12,10 @@ What you need
 - Yoke installed in a Python environment, and the path to that Python.
 - One or two sample files of your data that the agent can look at.
 - The cluster you will train on, and a SLURM account with GPU time.
-- An AI coding agent running in a checkout of the Yoke repository. Claude Code
-  finds the skills automatically. Other agents can be pointed at ``AGENTS.md``
-  and ``skills/README.md``.
+- An AI coding agent running inside a checkout of the Yoke repository. Codex,
+  Claude Code, and OpenCode discover the skills through ``.agents/skills``,
+  ``.claude/skills``, and ``.opencode/skills``, respectively. These all link to
+  ``skills/``. See ``skills/README.md`` for the skill index.
 
 How to start
 ------------

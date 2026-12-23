@@ -85,12 +85,15 @@ skills/
   yoke-finetune-mcp/      # remote: fine-tune through a Nomad server's tools
 ```
 
-This folder is the single, agent-neutral copy. Agents find the skills
-through symlinks:
+This folder is the source of truth. Open the client inside the Yoke checkout
+to discover the skills through these repo-level symlinks:
 
-- Claude Code: `.claude/skills/<skill>` → `../../skills/<skill>`.
-- Other agents (Codex, opencode): not linked yet. Agents that read
-  `AGENTS.md` are pointed here from its "Agent skills" section.
+- Codex: `.agents/skills` → `../skills`.
+- Claude Code: `.claude/skills` → `../skills`.
+- OpenCode: `.opencode/skills` → `../skills`.
+
+To add a skill, create its directory here; the existing links expose it to
+all three clients.
 
 Skills refer to each other's files by **repo-root paths**
 (`skills/shared/...`) so they work through symlinks.

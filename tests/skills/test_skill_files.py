@@ -2,7 +2,7 @@
 
 The skills are Markdown instructions for AI agents, so nothing executes them in
 CI. These tests catch the ways they silently go stale: malformed frontmatter,
-broken ``.claude/skills`` symlinks, repo paths or ``yoke.`` names that no longer
+broken skill discovery symlinks, repo paths or ``yoke.`` names that no longer
 exist, a batch-contract table that no longer matches the datastep source, and
 saved machine profiles missing their date or allocation warning.
 """
@@ -17,7 +17,7 @@ import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SKILLS_DIR = REPO_ROOT / "skills"
-CLAUDE_SKILLS_DIR = REPO_ROOT / ".claude" / "skills"
+SKILL_CLIENT_DIRS = (".agents", ".claude", ".opencode")
 CONTRACTS_FILE = SKILLS_DIR / "shared" / "batch_contracts.md"
 # Catalogs whose Summary tables have a Config column checked against the
 # config registry (src/yoke/config/registry.py), by registry kind.
@@ -57,7 +57,9 @@ PATH_PREFIXES = (
     "skills/",
     "docs/",
     "dev_plans/",
+    ".agents/",
     ".claude/",
+    ".opencode/",
 )
 ROOT_FILES = ("AGENTS.md", "pyproject.toml")
 PATH_RE = re.compile(r"^(?P<path>[\w./-]+?)(?::\d+(?:-\d+)?)?$")
@@ -225,16 +227,15 @@ def test_frontmatter(skill: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Claude Code symlinks
+# Client discovery symlinks
 # ---------------------------------------------------------------------------
-@pytest.mark.parametrize("skill", _skill_dirs(), ids=lambda p: p.name)
-def test_claude_symlink(skill: Path) -> None:
-    """Each skill has a relative .claude/skills symlink resolving to it."""
-    link = CLAUDE_SKILLS_DIR / skill.name
+@pytest.mark.parametrize("client_dir", SKILL_CLIENT_DIRS)
+def test_skill_discovery_symlink(client_dir: str) -> None:
+    """Each client has a relative skill root symlink to the canonical directory."""
+    link = REPO_ROOT / client_dir / "skills"
     assert link.is_symlink(), f"{link} is missing or not a symlink"
-    target = link.readlink()
-    assert not target.is_absolute(), f"{link} must be a relative symlink"
-    assert link.resolve() == skill.resolve()
+    assert not link.readlink().is_absolute(), f"{link} must be a relative symlink"
+    assert link.resolve(strict=True) == SKILLS_DIR.resolve(strict=True)
 
 
 # ---------------------------------------------------------------------------

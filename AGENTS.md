@@ -59,7 +59,7 @@ tests/                         # pytest; mirrors src layout (datasets/, models/,
 docs/                          # sphinx (source/, Makefile)
 docker/                        # Dockerfile for containerized builds
 dev_plans/                     # design/planning docs (markdown)
-skills/                        # agent skills (Section 6a); .claude/skills/ links here
+skills/                        # agent skills and shared references (Section 6a)
 ```
 
 ---
@@ -344,9 +344,10 @@ design: `dev_plans/config_driven_harness.md`.
 ## 6a. Agent skills
 
 `skills/` holds guided, interview-style procedures for adding training
-capability to Yoke. Each is a `SKILL.md` plus reference notes. Claude Code finds
-them through `.claude/skills/` symlinks. Any other agent can follow them by
-reading the `SKILL.md` directly. Start with `skills/README.md`.
+capability to Yoke. Each skill has a `SKILL.md` and may include reference notes.
+Start the client inside the Yoke checkout: Codex uses `.agents/skills`, Claude
+Code uses `.claude/skills`, and OpenCode uses `.opencode/skills`. Each is a
+relative symlink to `skills/`. For the skill index, see `skills/README.md`.
 
 | Skill | Use it to |
 | --- | --- |
