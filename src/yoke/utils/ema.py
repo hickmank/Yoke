@@ -43,7 +43,7 @@ Typical usage::
 """
 
 import os
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 
 import torch
 from torch.optim.swa_utils import AveragedModel
@@ -223,6 +223,7 @@ def make_ema_hooks(
     max_decay: float = 0.9999,
     inv_gamma: float = 1.0,
     power: float = 2.0 / 3.0,
+    companion_extra_state: Mapping[str, object] | None = None,
 ) -> tuple[
     Callable[[object], None],
     Callable[[object, int], dict | None],
@@ -257,6 +258,12 @@ def make_ema_hooks(
         max_decay (float): Maximum (asymptotic) EMA decay.
         inv_gamma (float): Inverse-gamma factor controlling the warmup rate.
         power (float): Warmup power for the EMA decay schedule.
+        companion_extra_state (Mapping[str, object] | None): Extra metadata saved
+            into every ``_ema.pth`` companion, next to its ``global_step``. The
+            config route passes the run's resolved config and its hash, so an
+            ``_ema.pth`` records what trained it, as the main checkpoint does,
+            and either one can start a fine-tune on its own. The plain
+            ``_ema_weights.pth`` state_dict does not get it.
 
     Returns:
         tuple: ``(on_after_ddp_wrap, on_before_save)`` callables for
@@ -337,6 +344,9 @@ def make_ema_hooks(
         # Register the shadow so the trainer threads it into each epoch call.
         trainer.ema_model = ema_model
 
+    # Copied once, so later changes to the caller's mapping do not leak in.
+    companion = dict(companion_extra_state or {})
+
     def on_before_save(trainer: object, epochIDX: int) -> dict | None:
         """Save the EMA companion + production checkpoints; return extra_state.
 
@@ -364,7 +374,7 @@ def make_ema_hooks(
             ema_state_path,
             model_class=model_class,
             model_args=trainer.model_args,
-            extra_state={"global_step": trainer.global_step},
+            extra_state={**companion, "global_step": trainer.global_step},
         )
 
         # Production EMA weights (loads cleanly into a fresh model).

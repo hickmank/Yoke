@@ -1300,6 +1300,11 @@ def _check_paths(data: Mapping, uses: list[_Use], errors: list[ConfigError]) -> 
     # checkpoint's args standing in, so a mismatched checkpoint is caught here.
     stand_in = {**data, "model": {**model, "args": registry._to_list(checkpoint_args)}}
     for err in _constraint_errors(stand_in, _component_uses(stand_in)):
+        if err in errors:
+            # Found already with the config's own values (a constraint that
+            # does not read model args, such as batch_size_one): not caused by
+            # the checkpoint, so it is not reported a second time.
+            continue
         hinted = ConfigError(
             err.path,
             err.code,

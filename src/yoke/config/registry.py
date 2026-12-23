@@ -847,9 +847,14 @@ MIXTURE = Entry(
     supplied=("datasets", "weights"),
 )
 
-#: ``training.ema`` keys passed to :func:`yoke.utils.ema.make_ema_hooks`.
+#: ``training.ema`` keys passed to :func:`yoke.utils.ema.make_ema_hooks`. The
+#: build supplies the model class and the run's provenance (the resolved config
+#: saved into each ``_ema.pth``), so neither is a config key.
 EMA_HOOKS = Entry(
-    "ema", "make_ema_hooks", "yoke.utils.ema:make_ema_hooks", supplied=("model_class",)
+    "ema",
+    "make_ema_hooks",
+    "yoke.utils.ema:make_ema_hooks",
+    supplied=("model_class", "companion_extra_state"),
 )
 
 #: Where each kind's name lives in a config, for error paths and messages.

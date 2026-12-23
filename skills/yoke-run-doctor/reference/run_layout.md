@@ -33,9 +33,10 @@ Notes:
   epoch. Config harnesses (`yoke-train`) write one file per epoch from the
   first cycle on.
 - A config harness has no train script in the study directory: its SLURM
-  script runs `python -u -m yoke.cli.train @<input>`, and its checkpoints'
-  `extra_state` also holds `yoke_config` and `yoke_config_sha256`, the
-  config that wrote them.
+  script runs `python -u -m yoke.cli.train @<input>`. Its main checkpoints
+  and their `_ema.pth` companions also hold the top-level keys `yoke_config`
+  and `yoke_config_sha256` (`ckpt["yoke_config"]`), the config that wrote
+  them; `_ema_weights.pth` is a plain state_dict without them.
 - Rows have no header, except the training records of `train_DDP_array_epoch`
   and `train_lsc_policy_epoch` (`epoch,batch,loss`, repeated once per epoch,
   so a first-cycle file has several). `yoke.plots.loss_curves.load_record_csv`

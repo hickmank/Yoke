@@ -166,9 +166,12 @@ A training run writes, next to its checkpoints and records:
   or a Yoke default changed mid-chain);
 - ``filelists/``: inline ``{series: [...]}`` lists.
 
-Every checkpoint's ``extra_state`` also holds ``yoke_config`` and
-``yoke_config_sha256``; ``model_class`` and ``model_args`` are saved as
-before, so evaluation tools are unaffected.
+The main checkpoint (``study###_modelState_epoch####.pth``) and its EMA
+companion (``_ema.pth``) also hold the top-level keys ``yoke_config`` (the
+resolved config) and ``yoke_config_sha256``, so either one records what
+trained it and can start a later run on its own. The plain
+``_ema_weights.pth`` state_dict does not. ``model_class`` and ``model_args``
+are saved as before, so evaluation tools are unaffected.
 
 Config harnesses
 ----------------

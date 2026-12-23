@@ -19,8 +19,11 @@ path a hand-written harness does:
 - the remaining scalars, plus the run-identity flags of ``yoke-train``, become
   the ``args`` namespace the trainer reads.
 
-The resolved config and its hash are added to every checkpoint's
-``extra_state`` (``yoke_config``, ``yoke_config_sha256``).
+The resolved config and its hash are saved as the top-level keys
+``yoke_config`` and ``yoke_config_sha256`` of the main checkpoint and of its EMA
+companion (``_ema.pth``), through the ``extra_state`` argument of
+:func:`yoke.utils.checkpointing.save_model_and_optimizer`. The plain
+``_ema_weights.pth`` state_dict does not get them.
 """
 
 import argparse
@@ -38,7 +41,7 @@ from yoke.config.validate import (
     read_checkpoint_model,
 )
 
-#: Keys this module adds to checkpoint ``extra_state``.
+#: Top-level checkpoint keys this module adds (as ``extra_state``).
 EXTRA_STATE_CONFIG = "yoke_config"
 EXTRA_STATE_SHA256 = "yoke_config_sha256"
 
@@ -140,6 +143,10 @@ def build(
     epoch_kwargs = component_kwargs(epoch_entry, training["epoch_args"])
     if epoch_entry.supports_grad_clip:
         epoch_kwargs["grad_clip"] = training["grad_clip"]
+    # The resolved config and its hash go into every checkpoint the run saves:
+    # the main one (through the trainer's on_before_save) and the EMA
+    # companion, so either can start a later run on its own.
+    provenance = {EXTRA_STATE_CONFIG: cfg.data, EXTRA_STATE_SHA256: cfg.sha256()}
     ema = training["ema"]
     ema_save = None
     on_after_ddp_wrap = None
@@ -150,11 +157,12 @@ def build(
             max_decay=ema["max_decay"],
             inv_gamma=ema["inv_gamma"],
             power=ema["power"],
+            companion_extra_state=provenance,
         )
 
     hooks = TrainerHooks(
         on_after_ddp_wrap=on_after_ddp_wrap,
-        on_before_save=_provenance_hook(cfg, ema_save),
+        on_before_save=_provenance_hook(provenance, ema_save),
     )
     trainer_kwargs = {
         "model_builder": build_from_pretrained(
@@ -351,19 +359,19 @@ def _dataset_factory(
 
 
 def _provenance_hook(
-    cfg: ResolvedConfig, ema_save: Callable | None
+    provenance: dict, ema_save: Callable | None
 ) -> Callable[[object, int], dict]:
     """Return an ``on_before_save`` hook adding the config to ``extra_state``.
 
     Args:
-        cfg (ResolvedConfig): The resolved config.
+        provenance (dict): The resolved config and its hash, by the keys
+            :data:`EXTRA_STATE_CONFIG` and :data:`EXTRA_STATE_SHA256`.
         ema_save (Callable | None): The EMA ``on_before_save`` hook to run
             first, if EMA is on; its ``extra_state`` is kept.
 
     Returns:
         Callable[[object, int], dict]: The hook.
     """
-    provenance = {EXTRA_STATE_CONFIG: cfg.data, EXTRA_STATE_SHA256: cfg.sha256()}
 
     def on_before_save(trainer: object, epochIDX: int) -> dict:
         """Save the EMA companions (if any) and return ``extra_state``."""

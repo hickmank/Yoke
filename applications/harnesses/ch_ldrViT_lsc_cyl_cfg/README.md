@@ -72,8 +72,9 @@ anything; add `--dryrun` to stop before `sbatch`. Checks that need the data
 Chicoma paths exist.
 
 Each study directory gains `study###_config.yaml`, and, once training starts,
-`resolved_config.yaml` and `resolved_config.sha256`. Checkpoints carry the
-same config in their `extra_state`.
+`resolved_config.yaml` and `resolved_config.sha256`. The main checkpoints and
+their `_ema.pth` companions carry the same config as the top-level keys
+`yoke_config` and `yoke_config_sha256`.
 
 Verification status
 -------------------

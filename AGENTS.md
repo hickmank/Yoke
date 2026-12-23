@@ -315,7 +315,8 @@ design: `dev_plans/config_driven_harness.md`.
   `applications/harnesses/ro_tpbf_mlp_cfg/`,
   `applications/harnesses/ch_ldrViT_lsc_cyl_cfg/`.
 - `yoke-train` writes `resolved_config.yaml`/`.sha256` into the run dir, adds
-  the config and hash to checkpoint `extra_state`, and refuses a continuation
+  the config and hash as top-level keys (`yoke_config`, `yoke_config_sha256`)
+  of the main checkpoint and its `_ema.pth` companion, and refuses a continuation
   whose resolved config changed. `yoke-train --preflight` is the config
   route's preflight and writes nothing into the run dir.
 - Script harnesses stay the fallback for what a config cannot express

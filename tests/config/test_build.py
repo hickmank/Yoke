@@ -177,6 +177,40 @@ def test_provenance_hook(table_cfg: dict, tmp_path: Path) -> None:
     assert extra == {EXTRA_STATE_CONFIG: cfg.data, EXTRA_STATE_SHA256: cfg.sha256()}
 
 
+def test_ema_companion_gets_provenance(
+    varchan_config: dict, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The EMA hooks get the config and hash to save into each ``_ema.pth``."""
+    import functools
+
+    import yoke.utils.ema as ema_module
+
+    calls: list[dict] = []
+    real = ema_module.make_ema_hooks
+
+    # wraps keeps the real signature, which resolve reads for the EMA defaults.
+    @functools.wraps(real)
+    def spy(*args: object, **kwargs: object) -> tuple:
+        calls.append(kwargs)
+        return real(*args, **kwargs)
+
+    # build imports make_ema_hooks when it runs, so it picks up the spy.
+    monkeypatch.setattr(ema_module, "make_ema_hooks", spy)
+    cfg = resolve(load(varchan_config))
+    build(cfg, _run(), filelist_dir=tmp_path)
+    assert len(calls) == 1
+    assert calls[0]["companion_extra_state"] == {
+        EXTRA_STATE_CONFIG: cfg.data,
+        EXTRA_STATE_SHA256: cfg.sha256(),
+    }
+
+
+def test_ema_provenance_is_not_a_config_key(varchan_config: dict) -> None:
+    """Yoke supplies the EMA companion's provenance; a config cannot set it."""
+    errors = validate(load(varchan_config, ["training.ema.companion_extra_state={}"]))
+    assert [path for path, _ in _pairs(errors)] == ["training.ema.companion_extra_state"]
+
+
 def test_ema_grad_clip_and_series(varchan_config: dict, tmp_path: Path) -> None:
     """EMA, gradient clipping, and inline series build as the scripts do."""
     built = build(resolve(load(varchan_config)), _run(), filelist_dir=tmp_path / "fl")
@@ -429,6 +463,36 @@ def test_check_paths_pretrained_args_constraints(
     assert "pretrained checkpoint" in errors[0].message
     # Without path checks the checkpoint is never opened.
     assert validate(load(cyl_paths)) == []
+
+
+def test_check_paths_pretrained_constraints_not_repeated(
+    cyl_paths: dict, tmp_path: Path
+) -> None:
+    """A constraint that does not read model args is reported once, unhinted.
+
+    With ``from_pretrained`` the constraints run again on the checkpoint's
+    args; ``batch_size_one`` fails both times, but only the first counts.
+    """
+    cyl_paths["data"]["train"]["mixture"][0]["args"]["file_prefix_list"] = {
+        "series": ["cx_id00001"]
+    }
+    two_frame = {
+        "default_vars": registry.constant("CANONICAL_FIELDS"),
+        "embed_dim": 64,
+        "num_attention_heads": 4,
+        "attention_head_dim": 16,
+        "num_input_frames": 2,
+    }
+    ckpt = _save_checkpoint(tmp_path / "vit.pth", "LodeRunnerViT", two_frame)
+    cyl_paths["model"] = {
+        "name": "LodeRunnerViT",
+        "args": "from_pretrained",
+        "init": {"pretrained": str(ckpt)},
+    }
+    cyl_paths["training"]["batch_size"] = 4
+    errors = validate(load(cyl_paths), check_paths=True)
+    assert _pairs(errors) == [("training.batch_size", "constraint")]
+    assert "pretrained checkpoint" not in errors[0].message
 
 
 def test_lsc_dir_needs_trailing_slash(varchan_config: dict) -> None:

@@ -8,8 +8,8 @@ description: Fine-tune a Yoke model that a Nomad MCP server offers, on data stor
 You help a user adapt a Yoke model that a Nomad server offers to their own
 data. You have **no Yoke repo and no Yoke Python**: everything goes through
 the server's MCP tools. You never write code. You fill in a declarative
-**fine-tune spec** with the user, and the server checks it and runs Yoke's
-own training harness.
+**fine-tune spec** with the user, and the server checks it, turns it into a
+Yoke training config, and trains it with Yoke.
 
 The tools:
 

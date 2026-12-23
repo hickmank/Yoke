@@ -74,8 +74,8 @@ yoke-train @study901_START.input --preflight
 
 Each study directory gains `study###_config.yaml` (the config for that row),
 and, once training starts, `resolved_config.yaml` and `resolved_config.sha256`
-(the config that ran, all defaults filled in). Checkpoints carry the same
-config in their `extra_state`.
+(the config that ran, all defaults filled in). The checkpoints carry the
+same config as the top-level keys `yoke_config` and `yoke_config_sha256`.
 
 Differences from the script harness
 -----------------------------------

@@ -1098,3 +1098,46 @@ Also:
 
 Not verified: an agent actually following the updated skills end to end, on a
 cluster or here.
+
+### Follow-up fixes from the nomad_yoke integration (2026-12-23)
+
+Found while moving nomad_yoke's fine-tuning onto the config route
+(`../NOMAD_YOKE_CONFIG_PLAN.md` in the workspace, outside Yoke):
+
+- **Duplicate validator error.** With `model.args: from_pretrained`,
+  `--check-paths` runs the constraints again on the checkpoint's args. A
+  constraint that does not read model args (`batch_size_one`) fired twice:
+  once plainly, once with the "(model args from the pretrained checkpoint)"
+  suffix.
+  - `validate.py` now skips a second-pass error that the first pass already
+    reported.
+  - Test: `tests/config/test_build.py::
+    test_check_paths_pretrained_constraints_not_repeated`. It fails without
+    the fix.
+- **The EMA companion records the config (user decision, 2026-12-23).**
+  Either checkpoint should be able to start a run on its own, and a fine-tune
+  may start from an `_ema.pth`.
+  - `make_ema_hooks` gains `companion_extra_state`, saved into every
+    `_ema.pth` next to `global_step`. It defaults to none, so script
+    harnesses are unchanged.
+  - `build.py` passes the same `yoke_config` / `yoke_config_sha256` that the
+    main checkpoint gets.
+  - The registry's `EMA_HOOKS` lists the new argument as `supplied`, so it is
+    not a `training.ema` config key.
+  - `_ema_weights.pth` stays a plain state_dict.
+  - Tests:
+    - `tests/utils/test_ema.py::test_make_ema_hooks_companion_extra_state`;
+    - `tests/config/test_build.py::test_ema_companion_gets_provenance` and
+      `::test_ema_provenance_is_not_a_config_key`.
+- **Provenance wording.** The docs said the config sits in a checkpoint's
+  `extra_state`. That is only the name of `save_model_and_optimizer`'s
+  argument; its entries become top-level checkpoint keys
+  (`checkpointing.py:312`). Reworded in these places, and the wording now
+  names both the main checkpoint and `_ema.pth`:
+  - `docs/source/config_driven_harness.rst`;
+  - `skills/yoke-run-doctor/reference/run_layout.md`;
+  - both `_cfg` harness READMEs;
+  - `AGENTS.md`;
+  - the `build.py` module docstring.
+- **Skill wording.** `yoke-finetune-mcp` no longer says the server "runs
+  Yoke's own training harness".

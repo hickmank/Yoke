@@ -282,6 +282,39 @@ def test_make_ema_hooks_save_writes_companion_and_returns_extra_state() -> None:
         assert os.path.exists(main_path.replace(".pth", "_ema_weights.pth"))
 
 
+def test_make_ema_hooks_companion_extra_state() -> None:
+    """companion_extra_state goes into the ``_ema.pth`` companion only."""
+    meta = {"yoke_config": {"a": 1}, "yoke_config_sha256": "abc"}
+    on_after_ddp_wrap, on_before_save = make_ema_hooks(
+        TinyNet, companion_extra_state=meta
+    )
+    # The hooks keep their own copy of the metadata.
+    meta["yoke_config_sha256"] = "changed"
+
+    with tempfile.TemporaryDirectory() as tmp:
+        main_path = os.path.join(tmp, "study001_modelState_epoch0003.pth")
+        trainer = _fake_trainer(new_chkpt_path=main_path, global_step=7)
+        on_after_ddp_wrap(trainer)
+
+        # The main checkpoint's extras are unchanged.
+        assert on_before_save(trainer, 3) == {"global_step": 7}
+
+        companion = torch.load(
+            main_path.replace(".pth", "_ema.pth"), map_location="cpu", weights_only=False
+        )
+        assert companion["yoke_config"] == {"a": 1}
+        assert companion["yoke_config_sha256"] == "abc"
+        assert companion["global_step"] == 7
+        assert companion["model_class"] == "TinyNet"
+        # The production file stays a plain state_dict.
+        weights = torch.load(
+            main_path.replace(".pth", "_ema_weights.pth"),
+            map_location="cpu",
+            weights_only=False,
+        )
+        assert "yoke_config" not in weights
+
+
 def test_make_ema_hooks_save_no_shadow_returns_none() -> None:
     """on_before_save is a no-op returning None when no EMA shadow exists."""
     _, on_before_save = make_ema_hooks(TinyNet)
